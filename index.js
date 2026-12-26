@@ -39,6 +39,8 @@ export const Config = Schema.object({
 
   // Project profiles and per-session routing.
   jlinkProfiles: Schema.string().default('').volatile(),
+  // Legacy storage retained so older saved settings still validate; profiles
+  // are selected per session and this value no longer affects routing.
   jlinkDefaultProfileId: Schema.string().default('').volatile(),
   jlinkSessionProfiles: Schema.string().default('{}').volatile(),
   jlinkWorkspaceProfiles: Schema.string().default('{}').volatile(),
@@ -172,9 +174,7 @@ function parseProfilesConfig(configValue, legacy) {
       svdPath: String(item.svdPath ?? '').trim(),
     };
   });
-  const requestedDefault = String(legacy.jlinkDefaultProfileId ?? '').trim();
-  const defaultProfileId = profiles.some((profile) => profile.id === requestedDefault) ? requestedDefault : profiles[0].id;
-  return { profiles, defaultProfileId };
+  return { profiles };
 }
 
 function readGlobal(config) {
@@ -199,7 +199,6 @@ function readModel(config) {
   const global = readGlobal(config);
   const legacy = {
     jlinkProfiles: text(config.jlinkProfiles),
-    jlinkDefaultProfileId: text(config.jlinkDefaultProfileId),
     jlinkDevice: text(config.jlinkDevice),
     jlinkInterface: text(config.jlinkInterface),
     jlinkSpeed: Math.trunc(Number(config.jlinkSpeed.get())) || 4000,
@@ -209,14 +208,14 @@ function readModel(config) {
     jlinkRttSearchRanges: text(config.jlinkRttSearchRanges),
     svdPath: text(config.svdPath),
   };
-  const { profiles, defaultProfileId } = parseProfilesConfig(text(config.jlinkProfiles), legacy);
+  const { profiles } = parseProfilesConfig(text(config.jlinkProfiles), legacy);
   const sessionProfiles = parseJson(text(config.jlinkSessionProfiles), {});
   const workspaceProfiles = parseJson(text(config.jlinkWorkspaceProfiles), {});
   const probeScanNonce = text(config.jlinkProbeScanNonce);
   const sessionMap = sessionProfiles && typeof sessionProfiles === 'object' && !Array.isArray(sessionProfiles) ? sessionProfiles : {};
   const workspaceMap = workspaceProfiles && typeof workspaceProfiles === 'object' && !Array.isArray(workspaceProfiles) ? workspaceProfiles : {};
-  const signature = JSON.stringify([global, profiles, defaultProfileId, sessionMap, workspaceMap]);
-  return { global, profiles, defaultProfileId, sessionProfiles: sessionMap, workspaceProfiles: workspaceMap, probeScanNonce, signature };
+  const signature = JSON.stringify([global, profiles, sessionMap, workspaceMap]);
+  return { global, profiles, sessionProfiles: sessionMap, workspaceProfiles: workspaceMap, probeScanNonce, signature };
 }
 
 function profileEnv(profile, global, probeSerial, ports) {

@@ -109,8 +109,6 @@ window.__ModuleLoader__.load({
       duplicateProfile: '复制当前',
       removeProfile: '删除当前',
       editProfile: '编辑',
-      profileDefault: '默认',
-      defaultHint: '默认项目仅用于新建会话的初始选择；每个会话仍可单独选择自己的项目配置。',
       profileEmpty: '还没有项目配置，点击“新增项目”创建。',
       profileCount: '共 {count} 个项目配置',
       probeScan: '刷新探针',
@@ -222,8 +220,6 @@ window.__ModuleLoader__.load({
       duplicateProfile: 'Duplicate current',
       removeProfile: 'Delete current',
       editProfile: 'Edit',
-      profileDefault: 'Default',
-      defaultHint: 'The default profile is only the initial choice for new sessions; every session can still choose its own profile.',
       profileEmpty: 'No project profiles yet. Click “Add project” to create one.',
       profileCount: '{count} project profiles',
       probeScan: 'Refresh probes',
@@ -328,8 +324,6 @@ window.__ModuleLoader__.load({
 .dsh-jlink-cfg-profile-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }
 .dsh-jlink-cfg-profile-name { font-size: 13px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
 .dsh-jlink-cfg-profile-meta { font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
-.dsh-jlink-cfg-profile-default { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; white-space: nowrap; }
-.dsh-jlink-cfg-profile-default input { accent-color: var(--dsw-alias-state-business-primary); margin: 0; }
 .dsh-jlink-cfg-toolbar { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 0 12px; }
 .dsh-jlink-cfg-probes { display: flex; flex-direction: column; gap: 6px; padding: 12px 0 4px; }
 .dsh-jlink-cfg-probes-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -431,11 +425,6 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function defaultProfileIdFromValue(value, profiles) {
-      const stored = String(value && value.jlinkDefaultProfileId ? value.jlinkDefaultProfileId : '').trim();
-      return profiles.some((profile) => profile.id === stored) ? stored : (profiles[0] ? profiles[0].id : '');
-    }
-
     function draftFrom(value) {
       const draft = {};
       for (const key of GLOBAL_KEYS) {
@@ -514,7 +503,7 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function buildOps(draft, profiles, defaultProfileId) {
+    function buildOps(draft, profiles) {
       const text = (key) => String(draft[key] ?? '').trim();
       const num = (key) => Number(String(draft[key] ?? '').trim());
       return [
@@ -526,7 +515,6 @@ window.__ModuleLoader__.load({
         { op: 'set', path: ['toolCallTimeoutMs'], value: num('toolCallTimeoutMs') },
         { op: 'set', path: ['startupTimeoutMs'], value: num('startupTimeoutMs') },
         { op: 'set', path: ['jlinkProfiles'], value: JSON.stringify(cleanProfiles(profiles)) },
-        { op: 'set', path: ['jlinkDefaultProfileId'], value: defaultProfileId },
       ];
     }
 
@@ -564,7 +552,6 @@ window.__ModuleLoader__.load({
       const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
       const [draft, setDraft] = React.useState(null);
       const [profiles, setProfiles] = React.useState([]);
-      const [defaultProfileId, setDefaultProfileId] = React.useState('');
       const [editingId, setEditingId] = React.useState('');
       const [dirty, setDirty] = React.useState(false);
       const [saving, setSaving] = React.useState(false);
@@ -585,7 +572,6 @@ window.__ModuleLoader__.load({
             const nextProfiles = profilesFromValue(snapshot.value);
             setDraft(draftFrom(snapshot.value));
             setProfiles(nextProfiles);
-            setDefaultProfileId(defaultProfileIdFromValue(snapshot.value, nextProfiles));
             setEditingId((current) => nextProfiles.some((profile) => profile.id === current) ? current : (nextProfiles[0] ? nextProfiles[0].id : ''));
             setDirty(false);
             setErrors({});
@@ -598,8 +584,7 @@ window.__ModuleLoader__.load({
       if (props.view === 'summary') {
         const v = snapshot && snapshot.value ? snapshot.value : {};
         const list = profilesFromValue(v);
-        const defaultId = defaultProfileIdFromValue(v, list);
-        const p = list.find((item) => item.id === defaultId) || list[0] || { interface: 'SWD', speed: 4000, device: '' };
+        const p = list[0] || { interface: 'SWD', speed: 4000, device: '' };
         return h('span', null, t('summary', {
           iface: p.interface || 'SWD',
           speed: p.speed === undefined || p.speed === '' ? 4000 : p.speed,
@@ -686,7 +671,6 @@ window.__ModuleLoader__.load({
           delete next[editing.id];
           return next;
         });
-        if (defaultProfileId === editing.id) setDefaultProfileId(remaining[0].id);
         setEditingId(remaining[0].id);
         setDirty(true);
         setNotice(null);
@@ -697,7 +681,6 @@ window.__ModuleLoader__.load({
         const nextProfiles = profilesFromValue(snapshot.value);
         setDraft(draftFrom(snapshot.value));
         setProfiles(nextProfiles);
-        setDefaultProfileId(defaultProfileIdFromValue(snapshot.value, nextProfiles));
         setEditingId((current) => nextProfiles.some((profile) => profile.id === current) ? current : (nextProfiles[0] ? nextProfiles[0].id : ''));
         setDirty(false);
         setErrors({});
@@ -812,7 +795,7 @@ window.__ModuleLoader__.load({
         setSaving(true);
         setNotice(null);
         try {
-          const accepted = await form.mutate(buildOps(draft, profiles, defaultProfileId), snapshot.revision);
+          const accepted = await form.mutate(buildOps(draft, profiles), snapshot.revision);
           if (accepted) {
             setDirty(false);
             setNotice({ kind: 'ok', key: 'noticeSaved' });
@@ -1016,7 +999,6 @@ window.__ModuleLoader__.load({
         const message = notice ? (notice.text || t(notice.key)) : (!snapshot.writable ? t('readOnly') : t('footerHint'));
         const profileRows = profiles.map((profile) => {
           const isEditing = editing && profile.id === editing.id;
-          const isDefault = profile.id === defaultProfileId;
           const probeNote = profile.serial ? profile.serial : t('profileSerialAuto');
           return h('div', { key: profile.id, className: 'dsh-jlink-cfg-profile-row', 'data-active': isEditing ? 'true' : 'false' }, [
             h('button', {
@@ -1027,17 +1009,6 @@ window.__ModuleLoader__.load({
             }, [
               h('span', { key: 'name', className: 'dsh-jlink-cfg-profile-name' }, profile.name || profile.device || profile.id),
               h('span', { key: 'meta', className: 'dsh-jlink-cfg-profile-meta' }, `${profile.device || t('label_jlinkDevice')} · ${profile.interface} · ${profile.speed} kHz · ${t('label_jlinkSerial')}: ${probeNote}`),
-            ]),
-            h('label', { key: 'default', className: 'dsh-jlink-cfg-profile-default' }, [
-              h('input', {
-                key: 'radio',
-                type: 'radio',
-                name: 'dsh-jlink-default-profile',
-                checked: isDefault,
-                disabled,
-                onChange: () => { setDefaultProfileId(profile.id); setDirty(true); setNotice(null); },
-              }),
-              h('span', { key: 'text' }, t('profileDefault')),
             ]),
           ]);
         });
@@ -1078,7 +1049,6 @@ window.__ModuleLoader__.load({
               ]),
               h('div', { key: 'profiles', className: 'dsh-jlink-cfg-profiles' }, [
                 h('span', { key: 'label', className: 'dsh-jlink-cfg-label' }, `${t('projects')} · ${t('profileCount', { count: profiles.length })}`),
-                h('p', { key: 'hint', className: 'dsh-jlink-cfg-hint' }, t('defaultHint')),
                 ...profileRows,
               ]),
               h('div', { key: 'toolbar', className: 'dsh-jlink-cfg-toolbar' }, [
@@ -1150,7 +1120,6 @@ window.__ModuleLoader__.load({
 .dsh-jlink-side-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-jlink-side-top { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
 .dsh-jlink-side-profile { margin: 0; flex: 1 1 160px; min-width: 0; font-size: 14px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
-.dsh-jlink-side-tag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
 .dsh-jlink-side-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; }
 .dsh-jlink-side-rows dt { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; white-space: nowrap; }
 .dsh-jlink-side-rows dd { margin: 0; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
@@ -1188,7 +1157,6 @@ window.__ModuleLoader__.load({
       const status = snapshot ? snapshot.status : 'loading';
       const value = snapshot && snapshot.value ? snapshot.value : {};
       const profiles = profilesFromValue(value);
-      const defaultProfileId = defaultProfileIdFromValue(value, profiles);
       const selectedId = String(sessionSelectionsFromValue(value)[sessionId] ?? '').trim();
       const selected = selectedId ? profiles.find((profile) => profile.id === selectedId) || null : null;
       const runtime = runtimeFromValue(value);
@@ -1287,9 +1255,6 @@ window.__ModuleLoader__.load({
         h('div', { key: 'card', className: 'dsh-jlink-side-card' }, [
           h('div', { key: 'top', className: 'dsh-jlink-side-top' }, [
             h('p', { key: 'name', className: 'dsh-jlink-side-profile' }, selected ? (selected.name || selected.device || selected.id) : t('sidebarNoProfile')),
-            selected && selected.id === defaultProfileId
-              ? h('span', { key: 'default', className: 'dsh-jlink-side-tag' }, t('profileDefault'))
-              : null,
           ]),
           rows.length > 0
             ? h('dl', { key: 'rows', className: 'dsh-jlink-side-rows' }, rows.flatMap(([label, val], index) => [

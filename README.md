@@ -32,9 +32,10 @@ These apply to this computer and are independent of a project:
 
 The **Projects and chips** list stores any number of profiles. Each profile has
 a name, target device, SWD/JTAG interface, clock speed, optional probe serial
-number, RTT control block parameters, and optional CMSIS-SVD file. One profile
-is marked as the default for new sessions. The list supports adding,
-duplicating, deleting and editing profiles.
+number, RTT control block parameters, and optional CMSIS-SVD file. The list
+supports adding, duplicating, deleting and editing profiles. There is no
+default profile: every session chooses its own profile from the right-sidebar
+J-Link panel.
 
 The RTT control block mirrors J-Link RTT Viewer:
 
@@ -88,7 +89,7 @@ connection state and the global GDB executable. It can:
 
 Older saved settings with the single-project fields (`jlinkDevice`,
 `jlinkInterface`, `jlinkSpeed`, `jlinkSerial`, `jlinkRttMode`, `jlinkRttAddress`,
-`jlinkRttSearchRanges`, `svdPath`) are migrated into one default project profile.
+`jlinkRttSearchRanges`, `svdPath`) are migrated into one project profile.
 
 Saving writes the live `jlink-config` settings namespace (volatile fields).
 The Host reconciles open sessions, allocates probes and reloads only the
@@ -137,7 +138,7 @@ target.
 ## Defaults on this machine
 
 - `JLINK_INSTALL_DIR`: `C:\Program Files\SEGGER\JLink_V976a`
-- Default profile: `XMC4700-1536`, SWD at `4000 kHz`, RTT in **Auto detection**
+- Initial project profile: `XMC4700-1536`, SWD at `4000 kHz`, RTT in **Auto detection**
   mode, serial empty (first free probe)
 - Base ports: GDB Server `2331`, RTT `19021`, SWO `2332`
 - GDB: Arm GNU Toolchain 15.2.Rel1

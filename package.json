@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-jlink-mcp",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "private": true,
   "type": "module",
   "description": "Connects DeepSeek Harness to J-Link probes with a per-session MCP instance, project profiles, probe leases and an embedded debug skill.",
