@@ -1,0 +1,8 @@
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.log
+
+# runtime/jlink-mcp/node_modules is intentionally tracked:
+# it is the pinned jlink-mcp 0.8.0 dependency tree and carries the local
+# RTT search-range patch, so the plugin stays self-contained without npm.

@@ -1,0 +1,9 @@
+{
+  "name": "dsh-jlink-mcp-runtime",
+  "version": "0.8.0",
+  "private": true,
+  "description": "Pinned runtime for jlink-mcp 0.8.0 used by @local/dsh-jlink-mcp.",
+  "dependencies": {
+    "jlink-mcp": "0.8.0"
+  }
+}

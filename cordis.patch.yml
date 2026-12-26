@@ -1,0 +1,26 @@
+# J-Link debug bridge: a live settings schema (jlink-config) plus the MCP
+# client row it drives (mcp-jlink). The settings row mirrors its volatile
+# fields into mcp-jlink via configEditor, which reloads jlink-mcp.
+# Tools appear as mcp__jlink__<tool>; load them on demand with
+# mcp__jlink__load_tools, then e.g. mcp__jlink__check_setup.
+- insert:
+    - id: jlink-config
+      name: '@local/dsh-jlink-mcp'
+    - id: mcp-jlink
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: jlink
+        transport: stdio
+        command: 'node'
+        args:
+          - 'D:\DSH_PLUG\dsh-jlink-mcp\runtime\jlink-mcp\node_modules\jlink-mcp\out\mcp\standalone.js'
+        env:
+          JLINK_INSTALL_DIR: 'C:\Program Files\SEGGER\JLink_V976a'
+          JLINK_DEVICE: 'XMC4700-1536'
+          JLINK_INTERFACE: 'SWD'
+          JLINK_SPEED: '4000'
+          GDB_PATH: 'D:\tool\arm-gnu-toolchain-15.2.rel1-mingw-w64-i686-arm-none-eabi\bin\arm-none-eabi-gdb.exe'
+        toolLoading: on-demand
+        startupTimeoutMs: 180000
+        toolCallTimeoutMs: 60000
+        failOnStartupError: true
