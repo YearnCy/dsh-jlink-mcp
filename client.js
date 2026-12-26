@@ -14,7 +14,6 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const ReactDOM = require('react-dom');
     const BUNDLE = '@local/dsh-jlink-mcp';
     const SETTINGS_ID = 'jlink-config';
     const NS = 'jlinkMcpConfig';
@@ -1376,7 +1375,8 @@ window.__ModuleLoader__.load({
     }
 
     const RTT_DOCK_CSS = `
-.dsh-jlink-rtt-dock { position: fixed; left: 16px; right: 16px; bottom: 12px; z-index: 1000; display: flex; flex-direction: column; box-sizing: border-box; height: min(340px, 46vh); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); overflow: hidden; font-size: 12px; }
+[data-composer-dock]:has(.dsh-jlink-rtt-dock) { width: 100%; flex-wrap: wrap; row-gap: 6px; }
+.dsh-jlink-rtt-dock { display: flex; flex-direction: column; box-sizing: border-box; flex: 1 1 100%; order: 99; width: 100%; max-width: 100%; height: clamp(180px, 30vh, 320px); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); overflow: hidden; font-size: 12px; }
 .dsh-jlink-rtt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 38px; padding: 6px 10px 6px 14px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
 .dsh-jlink-rtt-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .dsh-jlink-rtt-title { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; }
@@ -1392,7 +1392,7 @@ window.__ModuleLoader__.load({
 .dsh-jlink-rtt-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 14px; }
 .dsh-jlink-rtt-pre { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--dsw-alias-label-primary); }
 .dsh-jlink-rtt-empty { margin: 4px 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-@media (max-width: 700px) { .dsh-jlink-rtt-dock { left: 6px; right: 6px; bottom: 6px; height: 42vh; } }
+@media (max-width: 700px) { .dsh-jlink-rtt-dock { height: 34vh; } }
 `;
 
     function RttLogDock(props) {
@@ -1489,7 +1489,7 @@ window.__ModuleLoader__.load({
         if (body && followRef.current) body.scrollTop = body.scrollHeight;
       }, [open, lineText]);
 
-      if (!open || typeof document === 'undefined') return null;
+      if (!open) return null;
       const statusKey = info.error ? 'rttDockError' : !info.active ? 'rttDockInactive' : info.upstreamConnected ? 'rttDockReady' : 'rttDockWaiting';
       const statusKind = info.error ? 'error' : !info.active ? 'off' : info.upstreamConnected ? 'ok' : 'waiting';
       const statusText = info.error ? t('rttDockError') + info.error : t(statusKey);
@@ -1542,15 +1542,12 @@ window.__ModuleLoader__.load({
       }, lines.length === 0
         ? h('p', { key: 'empty', className: 'dsh-jlink-rtt-empty' }, t(info.active ? 'rttDockEmpty' : 'rttDockInactive'))
         : h('pre', { key: 'lines', className: 'dsh-jlink-rtt-pre' }, lineText));
-      return ReactDOM.createPortal(
-        h('section', {
+      return h('section', {
           className: 'dsh-jlink-rtt-dock',
           role: 'region',
           'aria-label': t('rttDockTitle'),
           'data-paused': paused ? 'true' : undefined,
-        }, [h('style', { key: 'style' }, RTT_DOCK_CSS), header, body]),
-        document.body,
-      );
+        }, [h('style', { key: 'style' }, RTT_DOCK_CSS), header, body]);
     }
 
     function SessionProfileSelect(props) {

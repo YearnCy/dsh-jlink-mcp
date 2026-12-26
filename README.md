@@ -89,7 +89,9 @@ connection state and the global GDB executable. It can:
 - open or close **RTT log** for the current session. The live log drawer is
   closed by default, keeps its open state per session, and does not appear in
   other sessions. When open, it polls only the current session's RTT Hub for
-  batched new lines and offers pause, clear, follow-tail and close controls;
+  batched new lines and offers pause, clear, follow-tail and close controls.
+  It is docked in the composer's below-card dock and takes layout space while
+  open, so it never covers the message composer or its controls;
 - report busy, connecting, unavailable, missing-profile and probe-scan errors
   in the panel.
 
