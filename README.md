@@ -1,3 +1,5 @@
+[English](README.md) | [中文](README.zh.md)
+
 # J-Link debug bridge
 
 DeepSeek Harness bundle that connects the open-source
