@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createServer, createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // This bundle is linked from the workspace instead of living under the
@@ -64,6 +66,281 @@ const RUNTIME_ENTRY = fileURLToPath(new URL('./runtime/jlink-mcp/node_modules/jl
 const DEBUG_SKILL_FILE = fileURLToPath(new URL('./skills/jlink-mcp-debug/SKILL.md', import.meta.url));
 const DEBUG_SKILL_DIR = dirname(DEBUG_SKILL_FILE);
 const RTT_MODES = ['auto', 'address', 'range'];
+const RTT_HUB_CHANNEL = '/jlink-rtt';
+const RTT_HUB_MAX_LINES = 4000;
+const RTT_HUB_MAX_LINE_CHARS = 16000;
+
+function stripRttAnsi(value) {
+  return String(value ?? '')
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\r/g, '');
+}
+
+function clampInteger(value, min, max, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(number)));
+}
+
+/**
+ * One RTT reader per session. It is the only upstream client of the GDB
+ * Server RTT telnet port, keeps a bounded line ring for the UI, and fans the
+ * raw byte stream out to jlink-mcp, RTT Viewer/RTT Client and the sidebar
+ * drawer without opening additional J-Link connections.
+ */
+export function createRttHub({ sessionId, publicPort, upstreamPort, log }) {
+  const sockets = new Set();
+  const pendingInput = [];
+  const state = {
+    disposed: false,
+    upstreamConnected: false,
+    serverError: '',
+    lastUpstreamError: '',
+    nextSeq: 1,
+    firstSeq: 1,
+    lines: [],
+    totalBytes: 0,
+  };
+  let decoder = new StringDecoder('utf8');
+  let lineBuffer = '';
+  let upstream = null;
+  let upstreamConnecting = false;
+  let reconnectTimer = null;
+  let server = null;
+  const warn = typeof log === 'function' ? log : () => {};
+
+  const snapshotMeta = () => ({
+    active: true,
+    upstreamConnected: state.upstreamConnected,
+    clients: sockets.size,
+    publicPort,
+    nextSeq: state.nextSeq,
+    firstSeq: state.firstSeq,
+    buffered: state.lines.length,
+    serverError: state.serverError,
+  });
+
+  const commitLine = (raw) => {
+    if (state.disposed) return;
+    const text = stripRttAnsi(raw);
+    if (text === '') return;
+    state.lines.push({
+      seq: state.nextSeq++,
+      text: text.length > RTT_HUB_MAX_LINE_CHARS ? text.slice(0, RTT_HUB_MAX_LINE_CHARS) + '…' : text,
+    });
+    while (state.lines.length > RTT_HUB_MAX_LINES) {
+      state.lines.shift();
+      state.firstSeq += 1;
+    }
+  };
+
+  const consumeText = (text) => {
+    lineBuffer += text;
+    let index;
+    while ((index = lineBuffer.indexOf('\n')) >= 0) {
+      const line = lineBuffer.slice(0, index);
+      lineBuffer = lineBuffer.slice(index + 1);
+      commitLine(line);
+    }
+    if (lineBuffer.length > RTT_HUB_MAX_LINE_CHARS) {
+      commitLine(lineBuffer.slice(0, RTT_HUB_MAX_LINE_CHARS) + '…');
+      lineBuffer = '';
+    }
+  };
+
+  const writeDownstream = (chunk) => {
+    for (const socket of [...sockets]) {
+      if (socket.destroyed) {
+        sockets.delete(socket);
+        continue;
+      }
+      if (socket.writableLength > 4 * 1024 * 1024) continue;
+      try {
+        socket.write(chunk);
+      } catch {
+        sockets.delete(socket);
+        try { socket.destroy(); } catch {}
+      }
+    }
+  };
+
+  const forwardInput = (chunk) => {
+    if (upstream && state.upstreamConnected) {
+      try {
+        upstream.write(chunk);
+        return;
+      } catch {}
+    }
+    pendingInput.push(Buffer.from(chunk));
+    while (pendingInput.length > 32) pendingInput.shift();
+  };
+
+  const scheduleReconnect = () => {
+    if (state.disposed || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectUpstream();
+    }, 600);
+    if (typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
+  };
+
+  function connectUpstream() {
+    if (state.disposed || upstream || upstreamConnecting) return;
+    upstreamConnecting = true;
+    let socket;
+    try {
+      socket = createConnection({ host: '127.0.0.1', port: upstreamPort });
+    } catch (error) {
+      upstreamConnecting = false;
+      state.lastUpstreamError = error && error.message ? error.message : String(error);
+      scheduleReconnect();
+      return;
+    }
+    upstream = socket;
+    socket.setNoDelay(true);
+    socket.on('connect', () => {
+      if (state.disposed || upstream !== socket) {
+        try { socket.destroy(); } catch {}
+        return;
+      }
+      upstreamConnecting = false;
+      state.upstreamConnected = true;
+      state.lastUpstreamError = '';
+      for (const chunk of pendingInput.splice(0)) {
+        try { socket.write(chunk); } catch {}
+      }
+    });
+    socket.on('data', (chunk) => {
+      if (state.disposed) return;
+      state.totalBytes += chunk.length;
+      writeDownstream(chunk);
+      consumeText(decoder.write(chunk));
+    });
+    socket.on('error', (error) => {
+      if (upstream === socket) state.lastUpstreamError = error && error.message ? error.message : String(error);
+    });
+    socket.on('close', () => {
+      if (upstream === socket) {
+        upstream = null;
+        upstreamConnecting = false;
+        state.upstreamConnected = false;
+        if (lineBuffer.trim() !== '') {
+          commitLine(lineBuffer);
+          lineBuffer = '';
+        }
+        try { decoder.end(); } catch {}
+        decoder = new StringDecoder('utf8');
+      }
+      scheduleReconnect();
+    });
+  }
+
+  server = createServer((socket) => {
+    if (state.disposed) {
+      try { socket.destroy(); } catch {}
+      return;
+    }
+    socket.setNoDelay(true);
+    sockets.add(socket);
+    socket.on('data', forwardInput);
+    const drop = () => { sockets.delete(socket); };
+    socket.on('close', drop);
+    socket.on('error', drop);
+  });
+  server.on('error', (error) => {
+    state.serverError = error && error.message ? error.message : String(error);
+    warn(`RTT hub for ${sessionId} failed on port ${publicPort}`, error);
+  });
+  try {
+    server.listen(publicPort, '127.0.0.1');
+  } catch (error) {
+    state.serverError = error && error.message ? error.message : String(error);
+  }
+  connectUpstream();
+
+  const read = (payload = {}) => {
+    const status = snapshotMeta();
+    const limit = clampInteger(payload.limit, 1, 500, 500);
+    if (payload.initial === true) {
+      const tail = clampInteger(payload.tail, 1, 500, 200);
+      return {
+        ...status,
+        reset: true,
+        dropped: 0,
+        lines: state.lines.slice(-tail),
+        nextSeq: state.nextSeq,
+      };
+    }
+    const since = clampInteger(payload.sinceSeq, 0, Number.MAX_SAFE_INTEGER, 0);
+    if (since >= state.nextSeq - 1) {
+      return { ...status, reset: false, dropped: 0, lines: [], nextSeq: state.nextSeq };
+    }
+    if (state.lines.length === 0) {
+      return {
+        ...status,
+        reset: false,
+        dropped: Math.max(0, state.nextSeq - 1 - since),
+        lines: [],
+        nextSeq: state.nextSeq,
+      };
+    }
+    const oldest = state.lines[0].seq;
+    if (since < oldest - 1) {
+      const lines = state.lines.slice(-Math.min(limit, state.lines.length));
+      const firstReturned = lines[0].seq;
+      const dropped = Math.max(0, firstReturned - 1 - since);
+      return { ...status, reset: true, dropped, lines, nextSeq: state.nextSeq };
+    }
+    const start = state.lines.findIndex((line) => line.seq > since);
+    const index = start < 0 ? state.lines.length : start;
+    const lines = state.lines.slice(index, index + limit);
+    return {
+      ...status,
+      reset: false,
+      dropped: 0,
+      lines,
+      nextSeq: lines.length > 0 ? lines[lines.length - 1].seq + 1 : state.nextSeq,
+    };
+  };
+
+  const send = (data) => {
+    const text = String(data ?? '');
+    if (!text) return { sent: false, ...snapshotMeta() };
+    let sent = false;
+    try {
+      forwardInput(Buffer.from(text, 'utf8'));
+      sent = true;
+    } catch {}
+    return { sent, ...snapshotMeta() };
+  };
+
+  const dispose = () => {
+    if (state.disposed) return;
+    state.disposed = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (upstream) {
+      const socket = upstream;
+      upstream = null;
+      try { socket.destroy(); } catch {}
+    }
+    for (const socket of sockets) {
+      try { socket.destroy(); } catch {}
+    }
+    sockets.clear();
+    pendingInput.length = 0;
+    if (server) {
+      try { server.close(); } catch {}
+      server = null;
+    }
+    state.lines = [];
+  };
+
+  return { read, send, dispose, snapshotMeta };
+}
 
 function loadBundledDebugSkill() {
   const raw = readFileSync(DEBUG_SKILL_FILE, 'utf8');
@@ -228,6 +505,7 @@ function profileEnv(profile, global, probeSerial, ports) {
     JLINK_SERIAL: probeSerial,
     JLINK_GDB_PORT: String(ports.gdbPort),
     JLINK_RTT_PORT: String(ports.rttPort),
+    JLINK_RTT_SERVER_PORT: String(ports.rttServerPort),
     JLINK_SWO_PORT: String(ports.swoPort),
     JLINK_RTT_ADDR: rttMode === 'address' ? parseRttAddress(profile.rttAddress) : '',
     JLINK_RTT_SEARCH_RANGES: rttMode === 'range' ? normalizeRttSearchRanges(profile.rttSearchRanges) : '',
@@ -271,6 +549,63 @@ export function apply(ctx, config) {
     }
   };
 
+  ctx.inject(['connection', 'webServer'], (scope) => {
+    const connection = scope.connection;
+    if (!connection || !connection.rpc || typeof connection.rpc.handle !== 'function') return;
+    connection.rpc.handle(RTT_HUB_CHANNEL, async (method, payload, _signal, peer) => {
+      if (!peer || peer.principal?.kind !== 'owner') {
+        return {
+          ok: false,
+          error: { code: 'jlink-rtt/forbidden', message: 'RTT log access requires owner access.', details: {} },
+        };
+      }
+      try {
+        if (method === 'read') {
+          const body = payload && typeof payload === 'object' ? payload : {};
+          const hub = rttHubs.get(String(body.sessionId ?? ''));
+          if (!hub) {
+            return {
+              ok: true,
+              value: {
+                active: false,
+                upstreamConnected: false,
+                clients: 0,
+                publicPort: 0,
+                nextSeq: 0,
+                firstSeq: 0,
+                buffered: 0,
+                serverError: '',
+                reset: body.initial === true,
+                dropped: 0,
+                lines: [],
+              },
+            };
+          }
+          return { ok: true, value: hub.read(body) };
+        }
+        if (method === 'send') {
+          const body = payload && typeof payload === 'object' ? payload : {};
+          const hub = rttHubs.get(String(body.sessionId ?? ''));
+          if (!hub) return { ok: true, value: { sent: false, active: false } };
+          return { ok: true, value: hub.send(body.data) };
+        }
+        return {
+          ok: false,
+          error: { code: 'jlink-rtt/unknown-method', message: `Unknown RTT hub method: ${String(method)}`, details: {} },
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: 'jlink-rtt/failed',
+            message: error && error.message ? error.message : String(error),
+            details: {},
+          },
+        };
+      }
+    });
+  });
+
   ctx.inject(['skills'], (sub) => {
     sub.effect(() => {
       try {
@@ -302,6 +637,7 @@ export function apply(ctx, config) {
   };
 
   const agentStates = new Map();
+  const rttHubs = new Map();
   const leaseOwners = new Map();
   const sessionOps = new Map();
   let currentModel = null;
@@ -434,21 +770,29 @@ export function apply(ctx, config) {
       if (id === exceptSessionId || !state.ports) continue;
       used.add(state.ports.gdbPort);
       used.add(state.ports.rttPort);
+      used.add(state.ports.rttServerPort);
       used.add(state.ports.swoPort);
     }
     for (let offset = 0; offset < 100; offset += 1) {
       const candidate = {
         gdbPort: global.gdbPort + offset,
         rttPort: global.rttPort + offset,
+        rttServerPort: global.rttPort + 1000 + offset,
         swoPort: global.swoPort + offset,
       };
-      if (candidate.gdbPort > 65535 || candidate.rttPort > 65535 || candidate.swoPort > 65535) break;
-      if (!used.has(candidate.gdbPort) && !used.has(candidate.rttPort) && !used.has(candidate.swoPort)) return candidate;
+      if (candidate.gdbPort > 65535 || candidate.rttPort > 65535 || candidate.rttServerPort > 65535 || candidate.swoPort > 65535) break;
+      const values = [candidate.gdbPort, candidate.rttPort, candidate.rttServerPort, candidate.swoPort];
+      if (new Set(values).size === values.length && values.every((port) => !used.has(port))) return candidate;
     }
     throw new Error('no free local ports available for the J-Link MCP instance');
   };
 
   const releaseState = async (sessionId, state, options = {}) => {
+    const hub = state?.rttHub || rttHubs.get(sessionId);
+    if (hub) {
+      try { hub.dispose(); } catch (error) { warn(`could not dispose RTT hub for ${sessionId}`, error); }
+      if (rttHubs.get(sessionId) === hub) rttHubs.delete(sessionId);
+    }
     try { await state?.fiber?.dispose?.(); } catch (error) { warn(`could not dispose J-Link MCP instance for ${sessionId}`, error); }
     if (state?.probeSerial && leaseOwners.get(state.probeSerial) === sessionId) leaseOwners.delete(state.probeSerial);
     if (options.removeState !== false) agentStates.delete(sessionId);
@@ -512,6 +856,14 @@ export function apply(ctx, config) {
       }
       const ports = allocatePorts(model.global, sessionId);
       const env = profileEnv(profile, model.global, probeSerial, ports);
+      const rttHub = createRttHub({
+        sessionId,
+        publicPort: ports.rttPort,
+        upstreamPort: ports.rttServerPort,
+        log: (message, error) => warn(message, error),
+      });
+      rttHubs.set(sessionId, rttHub);
+      connecting.rttHub = rttHub;
       leaseOwners.set(probeSerial, sessionId);
       connecting.probeSerial = probeSerial;
       connecting.ports = ports;
@@ -523,6 +875,11 @@ export function apply(ctx, config) {
       // client was starting. In that case, tear the instance down immediately.
       const latest = agentStates.get(sessionId);
       if (!latest || latest !== connecting) {
+        if (connecting.rttHub) {
+          try { connecting.rttHub.dispose(); } catch (error) { warn(`could not dispose stale RTT hub for ${sessionId}`, error); }
+          if (rttHubs.get(sessionId) === connecting.rttHub) rttHubs.delete(sessionId);
+          connecting.rttHub = null;
+        }
         await fiber.dispose().catch((error) => warn(`could not dispose stale J-Link MCP instance for ${sessionId}`, error));
         if (leaseOwners.get(probeSerial) === sessionId && agentStates.get(sessionId) !== connecting) leaseOwners.delete(probeSerial);
         queueRuntimeWrite();
@@ -532,6 +889,11 @@ export function apply(ctx, config) {
       connecting.status = 'connected';
       queueRuntimeWrite();
     } catch (error) {
+      if (connecting.rttHub) {
+        try { connecting.rttHub.dispose(); } catch (hubError) { warn(`could not dispose RTT hub for ${sessionId}`, hubError); }
+        if (rttHubs.get(sessionId) === connecting.rttHub) rttHubs.delete(sessionId);
+        connecting.rttHub = null;
+      }
       if (leaseOwners.get(connecting.probeSerial) === sessionId) leaseOwners.delete(connecting.probeSerial);
       connecting.status = 'error';
       connecting.error = error && error.message ? error.message : String(error);
@@ -619,6 +981,10 @@ export function apply(ctx, config) {
         void releaseState(sessionId, state, { removeState: false });
       }
       agentStates.clear();
+      for (const hub of [...rttHubs.values()]) {
+        try { hub.dispose(); } catch {}
+      }
+      rttHubs.clear();
       leaseOwners.clear();
     };
   }, 'jlink-config: resource pool');

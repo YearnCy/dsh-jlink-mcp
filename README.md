@@ -23,9 +23,11 @@ These apply to this computer and are independent of a project:
   file chooser fills host paths through the application's path bridge; a plain
   browser tab cannot read the host path of a chosen file and asks for manual
   entry instead.
-- **Base local ports**: GDB Server (`2331`), RTT telnet (`19021`) and SWO
-  telnet (`2332`). When several probes run at once, the Host assigns each
-  running MCP instance a non-conflicting trio starting from these base values.
+- **Base local ports**: GDB Server (`2331`), public RTT Hub telnet (`19021`)
+  and SWO telnet (`2332`). Each MCP instance also uses a private RTT telnet
+  port for its GDB Server upstream (`19221` by default). When several probes
+  run at once, the Host assigns each instance a non-conflicting quartet
+  starting from these base values.
 - **Wait limits**: `toolCallTimeoutMs` and `startupTimeoutMs`.
 
 ### Project profiles
@@ -84,6 +86,10 @@ connection state and the global GDB executable. It can:
 - expand **Edit config** and edit the full global/project configuration in
   place. Saving still goes through the `jlink-config` settings namespace and
   reconciles affected J-Link instances;
+- open or close **RTT log** for the current session. The live log drawer is
+  closed by default, keeps its open state per session, and does not appear in
+  other sessions. When open, it polls only the current session's RTT Hub for
+  batched new lines and offers pause, clear, follow-tail and close controls;
 - report busy, connecting, unavailable, missing-profile and probe-scan errors
   in the panel.
 
@@ -105,6 +111,26 @@ The Host passes the profile's RTT mode to its MCP instance as `JLINK_RTT_ADDR`
 (address mode), `JLINK_RTT_SEARCH_RANGES` (search-range mode), or neither (auto
 detection). A probe serial is always passed as `JLINK_SERIAL` for the leased
 probe.
+
+#### RTT Hub and live log drawer
+
+Each active session has one Host-side **RTT Hub** that is the sole reader of
+its GDB Server's private RTT telnet port. The Hub continuously drains the target
+RTT ring into a bounded 4000-line host ring and fans the raw byte stream out
+to independent downstream clients on the public RTT port:
+
+- `jlink-mcp` RTT tools connect to the public port through `JLINK_RTT_PORT`;
+- J-Link RTT Viewer can attach in **Existing Session** mode to the session's
+  public RTT telnet port (`--connection localport 19021` by default);
+- J-Link RTT Client can connect there with `-rtttelnetport 19021`;
+- the DSH **RTT log** drawer polls the Host RPC channel `/jlink-rtt` at a low
+  UI refresh rate and never owns an upstream RTT connection.
+
+The GDB Server TCP side uses `JLINK_RTT_SERVER_PORT` (allocated as
+`public + 1000`), while `JLINK_RTT_PORT` remains the public Hub port used by
+RTT tools and external viewers. Downstream input is forwarded to the same
+upstream RTT channel. The drawer is host-side only: closing it, pausing it or
+having the page hidden never stops the Hub or consumes a target RTT copy.
 
 ## MCP tools
 

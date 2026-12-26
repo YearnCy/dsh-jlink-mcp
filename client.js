@@ -14,11 +14,41 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    const ReactDOM = require('react-dom');
     const BUNDLE = '@local/dsh-jlink-mcp';
     const SETTINGS_ID = 'jlink-config';
     const NS = 'jlinkMcpConfig';
     const SIDEBAR_ID = '@local/dsh-jlink-mcp/sidebar';
     const SIDEBAR_KIND = 'jlink-mcp-config';
+    const RTT_RPC_CHANNEL = '/jlink-rtt';
+    const rttPanelStates = new Map();
+
+    function rttPanelState(sessionId) {
+      const key = String(sessionId ?? '');
+      let entry = rttPanelStates.get(key);
+      if (!entry) {
+        entry = { open: false, listeners: new Set() };
+        rttPanelStates.set(key, entry);
+      }
+      return entry;
+    }
+
+    function subscribeRttPanel(sessionId, listener) {
+      const entry = rttPanelState(sessionId);
+      entry.listeners.add(listener);
+      return () => { entry.listeners.delete(listener); };
+    }
+
+    function getRttPanelOpen(sessionId) {
+      return rttPanelState(sessionId).open;
+    }
+
+    function setRttPanelOpen(sessionId, open) {
+      const entry = rttPanelState(sessionId);
+      if (entry.open === open) return;
+      entry.open = open;
+      for (const listener of [...entry.listeners]) listener();
+    }
 
     function JLinkIcon(props) {
       const size = (props && props.size) || 18;
@@ -144,6 +174,20 @@ window.__ModuleLoader__.load({
       sidebarShowEditor: '编辑配置',
       sidebarHideEditor: '收起编辑',
       sidebarEditorHint: '修改全局设置或项目列表并保存后，Host 会重新分配探针并重启相关 J-Link 实例。',
+      sidebarRttLog: 'RTT 日志',
+      sidebarRttLogTitle: '打开或关闭当前会话的 RTT 实时日志窗口',
+      rttDockTitle: 'RTT 实时日志',
+      rttDockPause: '暂停',
+      rttDockResume: '继续',
+      rttDockClear: '清空视图',
+      rttDockClose: '关闭',
+      rttDockWaiting: '等待 GDB Server',
+      rttDockReady: 'RTT 已连接',
+      rttDockInactive: '当前会话未启用 J-Link',
+      rttDockEmpty: '暂无 RTT 日志。选择项目并启动调试会话后，固件的 vprintf 输出会显示在这里。',
+      rttDockLines: '{count} 行',
+      rttDockClients: '{count} 个下游',
+      rttDockError: 'RTT Hub 不可用：',
     };
 
     const EN = {
@@ -255,6 +299,20 @@ window.__ModuleLoader__.load({
       sidebarShowEditor: 'Edit config',
       sidebarHideEditor: 'Hide editor',
       sidebarEditorHint: 'After saving global settings or project profiles, the Host reallocates probes and restarts affected J-Link instances.',
+      sidebarRttLog: 'RTT log',
+      sidebarRttLogTitle: 'Open or close the live RTT log window for this session',
+      rttDockTitle: 'Live RTT log',
+      rttDockPause: 'Pause',
+      rttDockResume: 'Resume',
+      rttDockClear: 'Clear view',
+      rttDockClose: 'Close',
+      rttDockWaiting: 'Waiting for GDB Server',
+      rttDockReady: 'RTT connected',
+      rttDockInactive: 'J-Link is off for this session',
+      rttDockEmpty: 'No RTT output yet. Select a project and start a debug session; the firmware vprintf output will appear here.',
+      rttDockLines: '{count} lines',
+      rttDockClients: '{count} clients',
+      rttDockError: 'RTT Hub unavailable: ',
     };
 
     const GLOBAL_FIELDS = {
@@ -1142,6 +1200,7 @@ window.__ModuleLoader__.load({
 .dsh-jlink-side-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-jlink-side-btn:disabled { opacity: 0.45; cursor: default; }
 .dsh-jlink-side-btn:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-side-btn[data-active="true"] { border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-state-business-primary); }
 .dsh-jlink-side-editor { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .dsh-jlink-side-editor-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .dsh-jlink-side .dsh-jlink-cfg { gap: 16px; }
@@ -1159,6 +1218,11 @@ window.__ModuleLoader__.load({
       const subscribe = React.useCallback((callback) => form.subscribe(callback), [form]);
       const getSnapshot = React.useCallback(() => form.getSnapshot(), [form]);
       const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      const rttOpen = React.useSyncExternalStore(
+        React.useCallback((listener) => subscribeRttPanel(sessionId, listener), [sessionId]),
+        React.useCallback(() => getRttPanelOpen(sessionId), [sessionId]),
+        React.useCallback(() => false, [sessionId]),
+      );
       const [editorOpen, setEditorOpen] = React.useState(false);
       const [scanning, setScanning] = React.useState(false);
       const [scanError, setScanError] = React.useState('');
@@ -1286,6 +1350,16 @@ window.__ModuleLoader__.load({
             onClick: () => { void scanProbes(); },
           }, scanning ? t('probeScanning') : t('probeScan')),
           h('button', {
+            key: 'rtt',
+            type: 'button',
+            className: 'dsh-jlink-side-btn',
+            'data-active': rttOpen ? 'true' : undefined,
+            'aria-expanded': rttOpen ? 'true' : 'false',
+            disabled: !selected,
+            title: t('sidebarRttLogTitle'),
+            onClick: () => setRttPanelOpen(sessionId, !rttOpen),
+          }, t('sidebarRttLog')),
+          h('button', {
             key: 'edit',
             type: 'button',
             className: 'dsh-jlink-side-btn',
@@ -1299,6 +1373,184 @@ window.__ModuleLoader__.load({
           h(ConfigPanel, { key: 'config-form', configForm: form, tt: props.tt, pickDirectory: props.pickDirectory }),
         ]) : null,
       ]);
+    }
+
+    const RTT_DOCK_CSS = `
+.dsh-jlink-rtt-dock { position: fixed; left: 16px; right: 16px; bottom: 12px; z-index: 1000; display: flex; flex-direction: column; box-sizing: border-box; height: min(340px, 46vh); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); overflow: hidden; font-size: 12px; }
+.dsh-jlink-rtt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 38px; padding: 6px 10px 6px 14px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
+.dsh-jlink-rtt-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.dsh-jlink-rtt-title { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.dsh-jlink-rtt-status { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.dsh-jlink-rtt-status[data-kind="ok"] { color: var(--dsw-alias-state-success-primary); }
+.dsh-jlink-rtt-status[data-kind="waiting"] { color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-rtt-status[data-kind="error"] { color: var(--dsw-alias-state-error-primary); }
+.dsh-jlink-rtt-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.dsh-jlink-rtt-count { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; }
+.dsh-jlink-rtt-btn { height: 24px; padding: 0 9px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 11px; line-height: 22px; cursor: pointer; }
+.dsh-jlink-rtt-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-jlink-rtt-btn:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-rtt-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 14px; }
+.dsh-jlink-rtt-pre { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--dsw-alias-label-primary); }
+.dsh-jlink-rtt-empty { margin: 4px 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .dsh-jlink-rtt-dock { left: 6px; right: 6px; bottom: 6px; height: 42vh; } }
+`;
+
+    function RttLogDock(props) {
+      const t = typeof props.t === 'function' ? props.t : typeof props.tt === 'function' ? props.tt : (key) => ZH[key] ?? key;
+      const sessionId = String(props.sessionId ?? '');
+      const connection = props.connection;
+      const open = React.useSyncExternalStore(
+        React.useCallback((listener) => subscribeRttPanel(sessionId, listener), [sessionId]),
+        React.useCallback(() => getRttPanelOpen(sessionId), [sessionId]),
+        React.useCallback(() => false, [sessionId]),
+      );
+      const [lines, setLines] = React.useState([]);
+      const [paused, setPaused] = React.useState(false);
+      const [info, setInfo] = React.useState({
+        active: false,
+        upstreamConnected: false,
+        clients: 0,
+        publicPort: 0,
+        serverError: '',
+        error: '',
+      });
+      const initialRef = React.useRef(true);
+      const nextSeqRef = React.useRef(0);
+      const followRef = React.useRef(true);
+      const bodyRef = React.useRef(null);
+      const lineText = lines.map((line) => line.text).join('\n');
+
+      React.useEffect(() => {
+        if (!open) {
+          initialRef.current = true;
+          setPaused((current) => (current ? false : current));
+          setLines((current) => (current.length > 0 ? [] : current));
+          return undefined;
+        }
+        if (paused || !connection || !connection.rpc || typeof connection.rpc.call !== 'function') return undefined;
+        const controller = new AbortController();
+        let stopped = false;
+        let timer = null;
+        setInfo((current) => (current.error ? { ...current, error: '' } : current));
+        const poll = async () => {
+          if (stopped) return;
+          const request = initialRef.current
+            ? { sessionId, initial: true, tail: 200 }
+            : { sessionId, sinceSeq: Math.max(0, nextSeqRef.current - 1), limit: 500 };
+          try {
+            const result = await connection.rpc.call(RTT_RPC_CHANNEL, 'read', request, controller.signal);
+            if (stopped) return;
+            if (result && result.ok) {
+              const value = result.value || {};
+              const incoming = Array.isArray(value.lines) ? value.lines : [];
+              if (value.reset === true) setLines(incoming.slice(-1500));
+              else if (incoming.length > 0) setLines((previous) => [...previous, ...incoming].slice(-1500));
+              if (typeof value.nextSeq === 'number') nextSeqRef.current = value.nextSeq;
+              initialRef.current = false;
+              setInfo((previous) => {
+                const next = {
+                  active: value.active === true,
+                  upstreamConnected: value.upstreamConnected === true,
+                  clients: Number(value.clients) || 0,
+                  publicPort: Number(value.publicPort) || 0,
+                  serverError: String(value.serverError || ''),
+                  error: '',
+                };
+                const unchanged = previous.active === next.active
+                  && previous.upstreamConnected === next.upstreamConnected
+                  && previous.clients === next.clients
+                  && previous.publicPort === next.publicPort
+                  && previous.serverError === next.serverError
+                  && previous.error === '';
+                return unchanged ? previous : next;
+              });
+            } else {
+              const message = result && result.error && result.error.message ? result.error.message : 'RPC error';
+              setInfo((previous) => (previous.error === message ? previous : { ...previous, error: message }));
+            }
+          } catch (error) {
+            if (stopped) return;
+            const message = error && error.message ? error.message : String(error);
+            setInfo((previous) => (previous.error === message ? previous : { ...previous, error: message }));
+          }
+          if (!stopped) timer = setTimeout(poll, 160);
+        };
+        void poll();
+        return () => {
+          stopped = true;
+          controller.abort();
+          if (timer) clearTimeout(timer);
+        };
+      }, [open, paused, sessionId, connection]);
+
+      React.useEffect(() => {
+        if (!open) return;
+        const body = bodyRef.current;
+        if (body && followRef.current) body.scrollTop = body.scrollHeight;
+      }, [open, lineText]);
+
+      if (!open || typeof document === 'undefined') return null;
+      const statusKey = info.error ? 'rttDockError' : !info.active ? 'rttDockInactive' : info.upstreamConnected ? 'rttDockReady' : 'rttDockWaiting';
+      const statusKind = info.error ? 'error' : !info.active ? 'off' : info.upstreamConnected ? 'ok' : 'waiting';
+      const statusText = info.error ? t('rttDockError') + info.error : t(statusKey);
+      const countText = t('rttDockLines', { count: lines.length })
+        + (info.clients > 0 ? ' · ' + t('rttDockClients', { count: info.clients }) : '')
+        + (paused ? ' · ' + t('rttDockPause') : '');
+      const header = h('header', { key: 'head', className: 'dsh-jlink-rtt-head' }, [
+        h('div', { key: 'title', className: 'dsh-jlink-rtt-title-wrap' }, [
+          h('strong', { key: 'name', className: 'dsh-jlink-rtt-title' }, t('rttDockTitle')),
+          h('span', { key: 'status', className: 'dsh-jlink-rtt-status', 'data-kind': statusKind }, statusText),
+        ]),
+        h('div', { key: 'tools', className: 'dsh-jlink-rtt-tools' }, [
+          h('span', { key: 'count', className: 'dsh-jlink-rtt-count' }, countText),
+          h('button', {
+            key: 'pause',
+            type: 'button',
+            className: 'dsh-jlink-rtt-btn',
+            onClick: () => setPaused((current) => !current),
+          }, paused ? t('rttDockResume') : t('rttDockPause')),
+          h('button', {
+            key: 'clear',
+            type: 'button',
+            className: 'dsh-jlink-rtt-btn',
+            onClick: () => {
+              setLines([]);
+              followRef.current = true;
+            },
+          }, t('rttDockClear')),
+          h('button', {
+            key: 'close',
+            type: 'button',
+            className: 'dsh-jlink-rtt-btn',
+            'aria-label': t('rttDockClose'),
+            title: t('rttDockClose'),
+            onClick: () => setRttPanelOpen(sessionId, false),
+          }, '×'),
+        ]),
+      ]);
+      const body = h('div', {
+        key: 'body',
+        ref: bodyRef,
+        className: 'dsh-jlink-rtt-body',
+        role: 'log',
+        'aria-live': 'off',
+        'aria-label': t('rttDockTitle'),
+        onScroll: (event) => {
+          const node = event.currentTarget;
+          followRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+        },
+      }, lines.length === 0
+        ? h('p', { key: 'empty', className: 'dsh-jlink-rtt-empty' }, t(info.active ? 'rttDockEmpty' : 'rttDockInactive'))
+        : h('pre', { key: 'lines', className: 'dsh-jlink-rtt-pre' }, lineText));
+      return ReactDOM.createPortal(
+        h('section', {
+          className: 'dsh-jlink-rtt-dock',
+          role: 'region',
+          'aria-label': t('rttDockTitle'),
+          'data-paused': paused ? 'true' : undefined,
+        }, [h('style', { key: 'style' }, RTT_DOCK_CSS), header, body]),
+        document.body,
+      );
     }
 
     function SessionProfileSelect(props) {
@@ -1505,6 +1757,16 @@ window.__ModuleLoader__.load({
               inject: (sessionId) => ({ configForm: form, tt: boundT, pickDirectory, sessionId }),
             }, SidebarPanel)), 'jlink-mcp: sidebar tab body');
           });
+        });
+        ctx.inject(['connection'], (connectionScope) => {
+          const connection = connectionScope.connection;
+          if (!connection || !connection.rpc || typeof connection.rpc.call !== 'function') return;
+          connectionScope.effect(() => connectionScope.slots.inject('conversation.composer.dock', () => connectionScope.slots.register({
+            name: 'conversation.composer.dock',
+            id: '@local/dsh-jlink-mcp/rtt-log',
+            order: 40,
+            locale: NS,
+          }, (slotProps) => h(RttLogDock, { ...slotProps, connection, tt: boundT }))), 'jlink-mcp: rtt log dock');
         });
       },
     };
