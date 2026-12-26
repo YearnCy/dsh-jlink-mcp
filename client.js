@@ -332,10 +332,21 @@ window.__ModuleLoader__.load({
 .dsh-jlink-cfg-probe-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); flex: none; }
 .dsh-jlink-cfg-probe-dot[data-busy="true"] { background: var(--dsw-alias-state-error-primary); }
 .dsh-jlink-cfg-subpanel { margin: 4px 0 14px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); }
-.dsh-jlink-picker { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.dsh-jlink-picker-label { font-weight: 500; white-space: nowrap; }
-.dsh-jlink-picker-select { max-width: 190px; height: 28px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
-.dsh-jlink-picker-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; min-width: 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.dsh-jlink-picker-label { font-size: 12px; font-weight: 500; white-space: nowrap; }
+.dsh-jlink-profile-select { position: relative; flex: 1 1 150px; min-width: 0; max-width: 100%; }
+.dsh-jlink-profile-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.dsh-jlink-profile-trigger:hover:not(:disabled) { border-color: var(--dsw-alias-border-l2); }
+.dsh-jlink-profile-trigger:focus-visible, .dsh-jlink-profile-select[data-open="true"] .dsh-jlink-profile-trigger { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-profile-trigger:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+.dsh-jlink-profile-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-jlink-profile-chevron { flex: none; color: var(--dsw-alias-label-tertiary); transition: transform 0.12s ease; }
+.dsh-jlink-profile-select[data-open="true"] .dsh-jlink-profile-chevron { transform: rotate(180deg); }
+.dsh-jlink-profile-menu { position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; right: 0; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; max-height: 240px; padding: 4px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-overlay); overflow-y: auto; }
+.dsh-jlink-profile-option { display: flex; align-items: center; box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.dsh-jlink-profile-option:hover, .dsh-jlink-profile-option:focus-visible { outline: none; background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-jlink-profile-option[aria-selected="true"] { background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-state-business-primary); font-weight: 500; }
+.dsh-jlink-profile-option-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-jlink-picker-status { white-space: nowrap; font-size: 11px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
 .dsh-jlink-picker-status[data-kind="ok"] { color: var(--dsw-alias-state-success-primary); }
 .dsh-jlink-picker-status[data-kind="error"] { color: var(--dsw-alias-state-error-primary); }
@@ -1114,8 +1125,6 @@ window.__ModuleLoader__.load({
 .dsh-jlink-side-badge[data-kind="error"]::before { background: var(--dsw-alias-state-error-primary); }
 .dsh-jlink-side-badge[data-kind="connecting"]::before { background: var(--dsw-alias-state-business-primary); }
 .dsh-jlink-side-picker { display: flex; flex-direction: column; gap: 4px; }
-.dsh-jlink-side .dsh-jlink-picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
-.dsh-jlink-side .dsh-jlink-picker-select { flex: 1 1 150px; max-width: 100%; height: 32px; }
 .dsh-jlink-side .dsh-jlink-picker-status { max-width: 100%; }
 .dsh-jlink-side-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
 .dsh-jlink-side-top { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
@@ -1292,6 +1301,78 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    function SessionProfileSelect(props) {
+      const { value, options, disabled, ariaLabel } = props;
+      const [open, setOpen] = React.useState(false);
+      const rootRef = React.useRef(null);
+      const triggerRef = React.useRef(null);
+      const selected = options.find((option) => option.value === value) || options[0];
+
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const closeOutside = (event) => {
+          if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
+        };
+        const closeOnEscape = (event) => {
+          if (event.key === 'Escape') {
+            setOpen(false);
+            if (triggerRef.current) triggerRef.current.focus();
+          }
+        };
+        document.addEventListener('mousedown', closeOutside);
+        document.addEventListener('touchstart', closeOutside);
+        document.addEventListener('keydown', closeOnEscape);
+        return () => {
+          document.removeEventListener('mousedown', closeOutside);
+          document.removeEventListener('touchstart', closeOutside);
+          document.removeEventListener('keydown', closeOnEscape);
+        };
+      }, [open]);
+
+      return h('div', { ref: rootRef, className: 'dsh-jlink-profile-select', 'data-open': open ? 'true' : undefined }, [
+        h('button', {
+          key: 'trigger',
+          ref: triggerRef,
+          type: 'button',
+          className: 'dsh-jlink-profile-trigger',
+          disabled,
+          'aria-label': ariaLabel,
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => setOpen((current) => !current),
+          onKeyDown: (event) => {
+            if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              setOpen(true);
+            }
+          },
+        }, [
+          h('span', { key: 'value', className: 'dsh-jlink-profile-value' }, selected ? selected.label : ''),
+          h('svg', {
+            key: 'chevron',
+            className: 'dsh-jlink-profile-chevron',
+            viewBox: '0 0 16 16',
+            width: 14,
+            height: 14,
+            'aria-hidden': true,
+          }, h('path', { d: 'M4 6l4 4 4-4', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+        ]),
+        open ? h('div', { key: 'menu', className: 'dsh-jlink-profile-menu', role: 'listbox', 'aria-label': ariaLabel },
+          options.map((option) => h('button', {
+            key: option.value || '__none__',
+            type: 'button',
+            role: 'option',
+            'aria-selected': option.value === value ? 'true' : 'false',
+            className: 'dsh-jlink-profile-option',
+            onClick: () => {
+              setOpen(false);
+              if (option.value !== value) props.onChange(option.value);
+            },
+          }, h('span', { className: 'dsh-jlink-profile-option-text' }, option.label))))
+          : null,
+      ]);
+    }
+
     function SessionProfilePicker(props) {
       const t = typeof props.t === 'function' ? props.t : typeof props.tt === 'function' ? props.tt : (key) => ZH[key] ?? key;
       const form = props.configForm || props.form;
@@ -1311,8 +1392,7 @@ window.__ModuleLoader__.load({
       const writable = snapshot && snapshot.writable !== false;
       const disabled = !snapshot || snapshot.status !== 'ready' || !writable || busy;
 
-      const onChange = async (event) => {
-        const nextId = event.target.value;
+      const onChange = async (nextId) => {
         setLocalError('');
         setBusy(true);
         try {
@@ -1353,19 +1433,21 @@ window.__ModuleLoader__.load({
       }
       const tooltip = sessionStatus && sessionStatus.error ? sessionStatus.error : statusText;
 
-      return h('label', { className: 'dsh-jlink-picker', title: tooltip || t('pickerTitle') }, [
+      const options = [
+        { value: '', label: t('pickerPlaceholder') },
+        ...profiles.map((profile) => ({ value: profile.id, label: profile.name || profile.device || profile.id })),
+      ];
+
+      return h('div', { className: 'dsh-jlink-picker', title: tooltip || t('pickerTitle') }, [
         h('span', { key: 'label', className: 'dsh-jlink-picker-label' }, 'J-Link'),
-        h('select', {
+        h(SessionProfileSelect, {
           key: 'select',
-          className: 'dsh-jlink-picker-select',
           value: selected,
+          options,
           disabled,
-          'aria-label': t('pickerTitle'),
-          onChange: (event) => { void onChange(event); },
-        }, [
-          h('option', { key: 'none', value: '' }, t('pickerPlaceholder')),
-          ...profiles.map((profile) => h('option', { key: profile.id, value: profile.id }, profile.name || profile.device || profile.id)),
-        ]),
+          ariaLabel: t('pickerTitle'),
+          onChange: (nextId) => { void onChange(nextId); },
+        }),
         statusText ? h('span', { key: 'status', className: 'dsh-jlink-picker-status', 'data-kind': statusKind || undefined }, statusText) : null,
         localError ? h('span', { key: 'error', className: 'dsh-jlink-picker-status', 'data-kind': 'error' }, localError) : null,
       ]);
