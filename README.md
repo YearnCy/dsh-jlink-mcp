@@ -69,6 +69,23 @@ The **Refresh probes** button rescans connected probes and shows their serial,
 product and busy/free state. Runtime lease information is stored in the live
 `jlink-config` settings namespace so all session pickers see it.
 
+### Right sidebar panel
+
+Open the right sidebar's **More tools / start** list and choose **J-Link
+debugging** under the `J-Link` chip. The per-session panel shows the selected
+project profile, its target device, interface, speed, RTT control block,
+probe serial and allocated GDB/RTT/SWO ports, plus the current session's
+connection state and the global GDB executable. It can:
+
+- switch the current session's project profile from the same picker used in
+  the session header;
+- refresh connected probes;
+- expand **Edit config** and edit the full global/project configuration in
+  place. Saving still goes through the `jlink-config` settings namespace and
+  reconciles affected J-Link instances;
+- report busy, connecting, unavailable, missing-profile and probe-scan errors
+  in the panel.
+
 Older saved settings with the single-project fields (`jlinkDevice`,
 `jlinkInterface`, `jlinkSpeed`, `jlinkSerial`, `jlinkRttMode`, `jlinkRttAddress`,
 `jlinkRttSearchRanges`, `svdPath`) are migrated into one default project profile.

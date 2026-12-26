@@ -1,11 +1,13 @@
 /*
- * J-Link MCP configuration page and per-session project selector.
+ * J-Link MCP configuration page, per-session project selector and right-sidebar panel.
  *
  * Registered on the bundle page and on the `jlink-config` row page of
  * @local/dsh-jlink-mcp. Values come from the Host settings namespace
  * `jlink-config`: global machine settings, a list of project profiles and
  * per-session profile selections. The Host allocates a connected J-Link probe
  * and mounts the MCP client instance for each session that selects a profile.
+ * The right-sidebar tab summarizes the current session's profile, runtime
+ * status and global GDB, with an expandable full configuration editor.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-jlink-mcp',
@@ -15,6 +17,23 @@ window.__ModuleLoader__.load({
     const BUNDLE = '@local/dsh-jlink-mcp';
     const SETTINGS_ID = 'jlink-config';
     const NS = 'jlinkMcpConfig';
+    const SIDEBAR_ID = '@local/dsh-jlink-mcp/sidebar';
+    const SIDEBAR_KIND = 'jlink-mcp-config';
+
+    function JLinkIcon(props) {
+      const size = (props && props.size) || 18;
+      return h('svg', {
+        viewBox: '0 0 36 36',
+        width: size,
+        height: size,
+        fill: 'none',
+        'aria-hidden': true,
+      }, [
+        h('path', { key: 'trace', d: 'M4 22H8L11 11L15 27L18 22H21.5', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { key: 'tail', d: 'M29.5 22H32', stroke: 'currentColor', strokeWidth: 2.8, strokeLinecap: 'round' }),
+        h('circle', { key: 'dot', cx: 25.5, cy: 22, r: 3.4, fill: '#F59E0B' }),
+      ]);
+    }
 
     const ZH = {
       summary: '{iface} · {speed} kHz · {device}',
@@ -109,6 +128,24 @@ window.__ModuleLoader__.load({
       pickerStatusConnected: '已就绪',
       pickerStatusError: '不可用',
       pickerProbe: '探针 {serial}',
+      sidebarTabTitle: 'J-Link',
+      sidebarTitle: 'J-Link 调试',
+      sidebarGuideDescription: '查看当前会话的 J-Link 项目、探针与连接状态，切换或修改配置',
+      sidebarSessionHint: '当前会话使用的项目配置；修改后 Host 会重新分配探针并重启该会话的 J-Link 实例。',
+      sidebarStatusOff: '未启用',
+      sidebarStatusReady: '已就绪',
+      sidebarStatusConnecting: '正在连接',
+      sidebarStatusError: '不可用',
+      sidebarNoProfile: '当前会话未启用 J-Link',
+      sidebarNoProfileHint: '从上方选择项目配置后，Host 会为当前会话占用空闲探针并启动 J-Link MCP。',
+      sidebarProfileMissing: '当前会话选择的项目配置已不存在',
+      sidebarProbe: '探针',
+      sidebarPorts: '端口 GDB / RTT / SWO',
+      sidebarNotSet: '未设置',
+      sidebarGlobalLine: '全局 GDB',
+      sidebarShowEditor: '编辑配置',
+      sidebarHideEditor: '收起编辑',
+      sidebarEditorHint: '修改全局设置或项目列表并保存后，Host 会重新分配探针并重启相关 J-Link 实例。',
     };
 
     const EN = {
@@ -204,6 +241,24 @@ window.__ModuleLoader__.load({
       pickerStatusConnected: 'ready',
       pickerStatusError: 'unavailable',
       pickerProbe: 'Probe {serial}',
+      sidebarTabTitle: 'J-Link',
+      sidebarTitle: 'J-Link debugging',
+      sidebarGuideDescription: 'See the current session’s J-Link project, probe and connection status, then switch or edit the configuration',
+      sidebarSessionHint: 'Project profile for this session. After edits, the Host reallocates probes and restarts this session’s J-Link instance.',
+      sidebarStatusOff: 'Off',
+      sidebarStatusReady: 'Ready',
+      sidebarStatusConnecting: 'Connecting',
+      sidebarStatusError: 'Unavailable',
+      sidebarNoProfile: 'J-Link is off for this session',
+      sidebarNoProfileHint: 'Choose a project profile above and the Host will lease a free probe and start J-Link MCP for this session.',
+      sidebarProfileMissing: 'The project profile selected for this session no longer exists',
+      sidebarProbe: 'Probe',
+      sidebarPorts: 'Ports GDB / RTT / SWO',
+      sidebarNotSet: 'Not set',
+      sidebarGlobalLine: 'Global GDB',
+      sidebarShowEditor: 'Edit config',
+      sidebarHideEditor: 'Hide editor',
+      sidebarEditorHint: 'After saving global settings or project profiles, the Host reallocates probes and restarts affected J-Link instances.',
     };
 
     const GLOBAL_FIELDS = {
@@ -1071,6 +1126,207 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    function basename(path) {
+      const raw = String(path ?? '').trim();
+      if (raw === '') return '';
+      const parts = raw.split(/[\\/]/).filter(Boolean);
+      return parts.length > 0 ? parts[parts.length - 1] : raw;
+    }
+
+    const SIDEBAR_CSS = `
+.dsh-jlink-side { display: flex; flex-direction: column; gap: 14px; padding: 14px 14px 24px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; overflow-x: hidden; }
+.dsh-jlink-side-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.dsh-jlink-side-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.dsh-jlink-side-sub { margin: 3px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dsh-jlink-side-badge { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.dsh-jlink-side-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); flex: none; }
+.dsh-jlink-side-badge[data-kind="ok"]::before { background: var(--dsw-alias-state-success-primary); }
+.dsh-jlink-side-badge[data-kind="error"]::before { background: var(--dsw-alias-state-error-primary); }
+.dsh-jlink-side-badge[data-kind="connecting"]::before { background: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-side-picker { display: flex; flex-direction: column; gap: 4px; }
+.dsh-jlink-side .dsh-jlink-picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+.dsh-jlink-side .dsh-jlink-picker-select { flex: 1 1 150px; max-width: 100%; height: 32px; }
+.dsh-jlink-side .dsh-jlink-picker-status { max-width: 100%; }
+.dsh-jlink-side-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); }
+.dsh-jlink-side-top { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.dsh-jlink-side-profile { margin: 0; flex: 1 1 160px; min-width: 0; font-size: 14px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
+.dsh-jlink-side-tag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
+.dsh-jlink-side-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; }
+.dsh-jlink-side-rows dt { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.dsh-jlink-side-rows dd { margin: 0; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.dsh-jlink-side-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.dsh-jlink-side-error { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.dsh-jlink-side-global { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.dsh-jlink-side-muted { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.dsh-jlink-side-strong { min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-jlink-side-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dsh-jlink-side-btn { height: 30px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.dsh-jlink-side-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-jlink-side-btn:disabled { opacity: 0.45; cursor: default; }
+.dsh-jlink-side-btn:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-side-editor { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.dsh-jlink-side-editor-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dsh-jlink-side .dsh-jlink-cfg { gap: 16px; }
+.dsh-jlink-side .dsh-jlink-cfg-grid { grid-template-columns: minmax(0, 1fr); column-gap: 0; }
+.dsh-jlink-side .dsh-jlink-cfg-panel { padding: 0 10px; }
+.dsh-jlink-side .dsh-jlink-cfg-group-title { font-size: 13px; }
+.dsh-jlink-side .dsh-jlink-cfg-profile-row { flex-wrap: wrap; }
+.dsh-jlink-side .dsh-jlink-cfg-actions { justify-content: flex-end; margin-left: 0; }
+`;
+
+    function SidebarPanel(props) {
+      const t = typeof props.t === 'function' ? props.t : typeof props.tt === 'function' ? props.tt : (key) => ZH[key] ?? key;
+      const form = props.configForm || props.form;
+      const sessionId = String(props.sessionId ?? '');
+      const subscribe = React.useCallback((callback) => form.subscribe(callback), [form]);
+      const getSnapshot = React.useCallback(() => form.getSnapshot(), [form]);
+      const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      const [editorOpen, setEditorOpen] = React.useState(false);
+      const [scanning, setScanning] = React.useState(false);
+      const [scanError, setScanError] = React.useState('');
+
+      const status = snapshot ? snapshot.status : 'loading';
+      const value = snapshot && snapshot.value ? snapshot.value : {};
+      const profiles = profilesFromValue(value);
+      const defaultProfileId = defaultProfileIdFromValue(value, profiles);
+      const selectedId = String(sessionSelectionsFromValue(value)[sessionId] ?? '').trim();
+      const selected = selectedId ? profiles.find((profile) => profile.id === selectedId) || null : null;
+      const runtime = runtimeFromValue(value);
+      const sessionState = runtime.sessions[sessionId] || null;
+      const writable = snapshot && snapshot.writable !== false;
+
+      let badgeKey = 'sidebarStatusOff';
+      let badgeKind = '';
+      if (selectedId) {
+        if (!selected) {
+          badgeKey = 'sidebarStatusError';
+          badgeKind = 'error';
+        } else if (sessionState && sessionState.status === 'connected') {
+          badgeKey = 'sidebarStatusReady';
+          badgeKind = 'ok';
+        } else if (sessionState && sessionState.status === 'error') {
+          badgeKey = 'sidebarStatusError';
+          badgeKind = 'error';
+        } else {
+          badgeKey = 'sidebarStatusConnecting';
+          badgeKind = 'connecting';
+        }
+      }
+
+      const scanProbes = async () => {
+        if (!snapshot || scanning) return;
+        setScanning(true);
+        setScanError('');
+        try {
+          const nonce = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6);
+          let accepted = await form.mutate([{ op: 'set', path: ['jlinkProbeScanNonce'], value: nonce }], snapshot.revision);
+          if (!accepted) {
+            const latest = form.getSnapshot();
+            if (latest && latest.status === 'ready') {
+              accepted = await form.mutate([{ op: 'set', path: ['jlinkProbeScanNonce'], value: String(Date.now()) }], latest.revision);
+            }
+          }
+          if (!accepted) setScanError(t('noticeRejected'));
+        } catch (error) {
+          setScanError(error && error.message ? error.message : String(error));
+        } finally {
+          setScanning(false);
+        }
+      };
+
+      if (!form) return h('p', { className: 'dsh-jlink-side-note' }, t('unavailable'));
+      if (status === 'unavailable') {
+        return h('div', { className: 'dsh-jlink-side' }, [
+          h('style', { key: 'style' }, SIDEBAR_CSS),
+          h('p', { key: 'note', className: 'dsh-jlink-side-note' }, t('unavailable')),
+        ]);
+      }
+      if (status === 'loading' || !snapshot) {
+        return h('div', { className: 'dsh-jlink-side' }, [
+          h('style', { key: 'style' }, SIDEBAR_CSS),
+          h('p', { key: 'note', className: 'dsh-jlink-side-note' }, t('loading')),
+        ]);
+      }
+
+      const errorText = selectedId && !selected
+        ? t('sidebarProfileMissing')
+        : (sessionState && sessionState.status === 'error' && sessionState.error ? String(sessionState.error) : '');
+      const probeText = selected
+        ? (sessionState && sessionState.probeSerial ? String(sessionState.probeSerial) : (selected.serial || t('profileSerialAuto')))
+        : '';
+      const portsText = sessionState && sessionState.ports
+        ? `GDB ${sessionState.ports.gdbPort} · RTT ${sessionState.ports.rttPort} · SWO ${sessionState.ports.swoPort}`
+        : t('sidebarNotSet');
+      const rttMode = selected ? rttModeFromProfile(selected) : '';
+      const rttText = rttMode === 'address'
+        ? (selected.rttAddress || t('sidebarNotSet'))
+        : rttMode === 'range'
+          ? (selected.rttSearchRanges || t('sidebarNotSet'))
+          : t('rttModeAuto');
+      const rows = selected ? [
+        [t('label_jlinkDevice'), selected.device || t('sidebarNotSet')],
+        [t('label_jlinkInterface'), `${selected.interface} · ${selected.speed} kHz`],
+        [t('label_rttControlBlock'), rttText],
+        [t('sidebarProbe'), probeText],
+        [t('sidebarPorts'), portsText],
+        [t('label_svdPath'), selected.svdPath || t('sidebarNotSet')],
+      ] : [];
+      const gdbPath = String(value.gdbPath ?? '').trim();
+
+      return h('div', { className: 'dsh-jlink-side' }, [
+        h('style', { key: 'style' }, SIDEBAR_CSS),
+        h('div', { key: 'head', className: 'dsh-jlink-side-head' }, [
+          h('div', { key: 'titles' }, [
+            h('h3', { key: 'title', className: 'dsh-jlink-side-title' }, t('sidebarTitle')),
+            h('p', { key: 'sub', className: 'dsh-jlink-side-sub' }, t('sidebarSessionHint')),
+          ]),
+          h('span', { key: 'badge', className: 'dsh-jlink-side-badge', 'data-kind': badgeKind || undefined }, t(badgeKey)),
+        ]),
+        h('div', { key: 'picker', className: 'dsh-jlink-side-picker' },
+          h(SessionProfilePicker, { configForm: form, tt: props.tt, sessionId })),
+        h('div', { key: 'card', className: 'dsh-jlink-side-card' }, [
+          h('div', { key: 'top', className: 'dsh-jlink-side-top' }, [
+            h('p', { key: 'name', className: 'dsh-jlink-side-profile' }, selected ? (selected.name || selected.device || selected.id) : t('sidebarNoProfile')),
+            selected && selected.id === defaultProfileId
+              ? h('span', { key: 'default', className: 'dsh-jlink-side-tag' }, t('profileDefault'))
+              : null,
+          ]),
+          rows.length > 0
+            ? h('dl', { key: 'rows', className: 'dsh-jlink-side-rows' }, rows.flatMap(([label, val], index) => [
+              h('dt', { key: 'dt-' + index }, label),
+              h('dd', { key: 'dd-' + index, title: typeof val === 'string' ? val : undefined }, val || t('sidebarNotSet')),
+            ]))
+            : h('p', { key: 'empty', className: 'dsh-jlink-side-note' }, t('sidebarNoProfileHint')),
+          errorText ? h('p', { key: 'error', className: 'dsh-jlink-side-error', role: 'alert' }, errorText) : null,
+        ]),
+        h('div', { key: 'global', className: 'dsh-jlink-side-global' }, [
+          h('span', { key: 'label', className: 'dsh-jlink-side-muted' }, t('sidebarGlobalLine')),
+          h('span', { key: 'value', className: 'dsh-jlink-side-strong', title: gdbPath || undefined }, gdbPath ? basename(gdbPath) : t('sidebarNotSet')),
+        ]),
+        h('div', { key: 'actions', className: 'dsh-jlink-side-actions' }, [
+          h('button', {
+            key: 'scan',
+            type: 'button',
+            className: 'dsh-jlink-side-btn',
+            disabled: scanning || !writable,
+            onClick: () => { void scanProbes(); },
+          }, scanning ? t('probeScanning') : t('probeScan')),
+          h('button', {
+            key: 'edit',
+            type: 'button',
+            className: 'dsh-jlink-side-btn',
+            'aria-expanded': editorOpen ? 'true' : 'false',
+            onClick: () => setEditorOpen((open) => !open),
+          }, editorOpen ? t('sidebarHideEditor') : t('sidebarShowEditor')),
+        ]),
+        scanError ? h('p', { key: 'scan-error', className: 'dsh-jlink-side-error', role: 'alert' }, scanError) : null,
+        editorOpen ? h('div', { key: 'editor', className: 'dsh-jlink-side-editor' }, [
+          h('p', { key: 'hint', className: 'dsh-jlink-side-editor-hint' }, t('sidebarEditorHint')),
+          h(ConfigPanel, { key: 'config-form', configForm: form, tt: props.tt, pickDirectory: props.pickDirectory }),
+        ]) : null,
+      ]);
+    }
+
     function SessionProfilePicker(props) {
       const t = typeof props.t === 'function' ? props.t : typeof props.tt === 'function' ? props.tt : (key) => ZH[key] ?? key;
       const form = props.configForm || props.form;
@@ -1187,6 +1443,28 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ configForm: form, tt: boundT }),
           }, SessionProfilePicker)), 'jlink-mcp: session profile picker');
+          sub.inject(['sidebarRightTabs'], (side) => {
+            const tabs = side.sidebarRightTabs;
+            if (!tabs || typeof tabs.register !== 'function') return;
+            side.effect(() => tabs.register({
+              id: SIDEBAR_ID,
+              kind: SIDEBAR_KIND,
+              title: () => boundT('sidebarTabTitle'),
+              guide: [{
+                id: 'jlink-config',
+                order: 35,
+                title: () => boundT('sidebarTitle'),
+                description: () => boundT('sidebarGuideDescription'),
+                icon: JLinkIcon,
+              }],
+            }), 'jlink-mcp: sidebar tab type');
+            side.effect(() => side.slots.inject('sidebar.right.pane.tab', () => side.slots.register({
+              name: 'sidebar.right.pane.tab',
+              key: SIDEBAR_ID,
+              locale: NS,
+              inject: (sessionId) => ({ configForm: form, tt: boundT, pickDirectory, sessionId }),
+            }, SidebarPanel)), 'jlink-mcp: sidebar tab body');
+          });
         });
       },
     };
