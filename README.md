@@ -49,8 +49,8 @@ parameters for the active mode are required.
 
 ### Per-session selection and probes
 
-Each conversation selects its own project profile from the compact **J-Link**
-picker in the session header. When a session has a profile, the Host:
+Each conversation selects its own project profile from the picker in the
+right-sidebar **J-Link** panel. When a session has a profile, the Host:
 
 1. enumerates attached probes with `JLink.exe -NoGui 1` and `ShowEmuList`
    (probe-side only; it does not connect to or reset the target);
@@ -77,8 +77,8 @@ project profile, its target device, interface, speed, RTT control block,
 probe serial and allocated GDB/RTT/SWO ports, plus the current session's
 connection state and the global GDB executable. It can:
 
-- switch the current session's project profile from the same picker used in
-  the session header;
+- switch the current session's project profile from the picker inside the
+  panel;
 - refresh connected probes;
 - expand **Edit config** and edit the full global/project configuration in
   place. Saving still goes through the `jlink-config` settings namespace and

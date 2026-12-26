@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       summary: '{iface} · {speed} kHz · {device}',
-      intro: '全局设置适用于整台电脑；项目配置按芯片/调试目标分别保存。每个对话在会话头部选择自己的项目配置，Host 会在连接时占用对应的 J-Link 探针。',
+      intro: '全局设置适用于整台电脑；项目配置按芯片/调试目标分别保存。每个对话在右侧栏 J-Link 面板选择自己的项目配置，Host 会在连接时占用对应的 J-Link 探针。',
       loading: '正在读取 J-Link 配置…',
       unavailable: 'J-Link 配置暂不可用。请确认插件已启用并且 Host 设置服务已就绪。',
       readOnly: '当前设置文档为只读，无法保存。',
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
       hint_jlinkRttMode_address: '输入 RTT 控制块的地址，通常是固件中 _SEGGER_RTT 符号的地址，例如 0x20000000。复位或烧录后按此地址重新开始采集。',
       hint_jlinkRttMode_range: '输入一个或多个 RTT 控制块可能所在的地址范围。语法：<起始地址 [十六进制]> <范围大小>[, <另一个起始地址> <范围大小>, ...] 示例：0x10000000 0x1000, 0x20000000 0x1000。',
       label_profileName: '项目名称',
-      hint_profileName: '用于在设置页和会话选择器里区分不同项目或芯片。',
+      hint_profileName: '用于在设置页和右侧栏 J-Link 面板里区分不同项目或芯片。',
       choose: '选择',
       choosing: '选择中…',
       chooseAria: '选择{label}',
@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
 
     const EN = {
       summary: '{iface} · {speed} kHz · {device}',
-      intro: 'Global settings apply to this computer. Project profiles hold chip and debug-target settings. Each conversation selects its own project profile in the session header, and the Host acquires the matching J-Link probe when connecting.',
+      intro: 'Global settings apply to this computer. Project profiles hold chip and debug-target settings. Each conversation selects its own project profile in the right-sidebar J-Link panel, and the Host acquires the matching J-Link probe when connecting.',
       loading: 'Reading J-Link settings…',
       unavailable: 'J-Link settings are unavailable. Check that the plugin is enabled and the Host settings service is ready.',
       readOnly: 'The settings document is read-only; changes cannot be saved.',
@@ -1436,13 +1436,6 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ configForm: form, tt: boundT, pickDirectory }),
           }, ConfigPanel)), 'jlink-mcp: row config slot');
-          sub.effect(() => sub.slots.inject('conversation.session.header.utilities', () => sub.slots.register({
-            name: 'conversation.session.header.utilities',
-            id: '@local/dsh-jlink-mcp/profile-picker',
-            order: -4,
-            locale: NS,
-            inject: () => ({ configForm: form, tt: boundT }),
-          }, SessionProfilePicker)), 'jlink-mcp: session profile picker');
           sub.inject(['sidebarRightTabs'], (side) => {
             const tabs = side.sidebarRightTabs;
             if (!tabs || typeof tabs.register !== 'function') return;
