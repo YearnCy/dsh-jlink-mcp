@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "J-Link 调试桥",
-    "description": "通过开源 jlink-mcp 服务（v0.8.0）把 AI 代理连接到 SEGGER J-Link 调试探针，并提供探针与 GDB 的配置页面。打开 设置 > 插件 > J-Link 调试桥，可修改 J-Link 安装目录、目标设备、SWD/JTAG 接口、时钟速率（kHz）、探针序列号、GDB/RTT/SWO 端口、RTT 控制块模式、CMSIS-SVD 文件、GDB 程序路径、单次工具等待上限和启动超时。RTT 控制块有自动检测、指定地址和搜索范围三种单选模式：自动检测不填参数，指定地址填写如 0x20000000 的控制块地址，搜索范围填写如 0x10000000 0x1000, 0x20000000 0x1000 的“起始地址 范围大小”对并用逗号分隔；切换模式时输入框和提示随之变化，搜索范围由随包运行时通过 SetRTTSearchRanges 应用。J-Link 安装目录、CMSIS-SVD 文件和 GDB 程序旁各有一个“选择”按钮，会打开系统选择窗口，确认后自动填入路径；仍由“保存并应用”提交设置。保存会写入实时生效的 jlink-config 配置、同步到 mcp-jlink 条目并重新加载 jlink-mcp，当前调试连接会断开。服务还提供目标复位、烧录、断点、寄存器与内存读写、条件断点与观察点所需的任意 GDB 命令、调用栈查看和 RTT 日志；工具按需加载，先调用 mcp__jlink__load_tools。断点会暂停内核。插件内置 jlink-mcp-debug skill 并由 Host 通过 skills 服务注册；新会话首次请求前会自动注入一次技能目录，模型按需加载完整调试约束。本插件包未在真实硬件上验证。"
+    "description": "通过开源 jlink-mcp 服务（v0.8.0）把 AI 代理连接到 SEGGER J-Link 调试探针。全局设置（J-Link 安装目录、GDB 程序、基础端口、等待上限）统一保存；项目与芯片配置以 profile 列表管理，支持目标设备、SWD/JTAG、速率、探针序列号、RTT 控制块三种模式（自动检测、指定地址、搜索范围）和 CMSIS-SVD 文件。安装目录、SVD 与 GDB 路径可通过“选择”按钮回填。每个会话可在头部选择自己的项目 profile；Host 通过 ShowEmuList 在连接目标前枚举 J-Link 探针，为会话占用指定或空闲探针并启动独立的会话级 jlink MCP 实例，同一探针同一时间只租给一个会话，不同探针可同时使用。插件内置 jlink-mcp-debug skill 并通过 skills 服务注册，新会话首次请求前注入一次技能目录、按需加载。服务提供目标复位、烧录、断点、RTT、GDB 命令和外设解码等按需加载的工具。"
   }
 }

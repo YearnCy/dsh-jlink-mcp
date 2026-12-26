@@ -2,59 +2,95 @@
 
 DeepSeek Harness bundle that connects the open-source
 [Klievan/jlink-mcp](https://github.com/Klievan/jlink-mcp) server (npm package
-`jlink-mcp@0.8.0`) to the desktop profile and adds a configuration page for the
-probe and GDB.
+`jlink-mcp@0.8.0`) to the desktop profile with global machine settings, a list
+of project profiles, J-Link probe enumeration and allocation, and an embedded
+debug skill.
 
 ## Configuration page
 
 Open **Settings → Plugins → J-Link debug bridge**. The bundle page shows the
 same form as the **Configure** page of the `jlink-config` row.
 
-Editable settings:
+### Global settings
 
-- **Probe and target**: J-Link installation directory, target device,
-  SWD/JTAG interface, clock speed in kHz, probe serial number, GDB Server /
-  RTT / SWO ports.
-- **RTT and register symbols**: RTT control-block mode and its mode-specific
-  parameters, plus the CMSIS-SVD file path. The three modes mirror J-Link RTT
-  Viewer: **Auto detection** takes no parameter; **Address** takes the exact
-  control-block address (`_SEGGER_RTT`), such as `0x20000000`; **Search range**
-  takes one or more `start size` pairs, such as
-  `0x10000000 0x1000, 0x20000000 0x1000`. The hint under the control changes
-  with the selected mode, and only the parameters for the active mode are
-  required.
-- **GDB behaviour**: GDB executable, per-tool wait limit
-  (`toolCallTimeoutMs`), and MCP startup timeout.
+These apply to this computer and are independent of a project:
 
-The J-Link installation directory, CMSIS-SVD file and GDB executable each
-have a **Choose** button beside the field. The installation directory opens
-the native folder chooser; the SVD and GDB fields open a file chooser. After
-the selection is confirmed, the full path is filled into the field, and
-**Save and apply** remains the step that persists it. In the Desktop app the
-file chooser fills host paths through the application's path bridge; a plain
-browser tab cannot read the host path of a chosen file and asks for manual
-entry instead.
+- **J-Link installation directory** and **GDB executable**, each with a
+  **Choose** button beside the field. The installation directory opens the
+  native folder chooser; the GDB and SVD fields open a file chooser. After the
+  selection is confirmed, the full path is filled into the field, and
+  **Save and apply** remains the step that persists it. In the Desktop app the
+  file chooser fills host paths through the application's path bridge; a plain
+  browser tab cannot read the host path of a chosen file and asks for manual
+  entry instead.
+- **Base local ports**: GDB Server (`2331`), RTT telnet (`19021`) and SWO
+  telnet (`2332`). When several probes run at once, the Host assigns each
+  running MCP instance a non-conflicting trio starting from these base values.
+- **Wait limits**: `toolCallTimeoutMs` and `startupTimeoutMs`.
+
+### Project profiles
+
+The **Projects and chips** list stores any number of profiles. Each profile has
+a name, target device, SWD/JTAG interface, clock speed, optional probe serial
+number, RTT control block parameters, and optional CMSIS-SVD file. One profile
+is marked as the default for new sessions. The list supports adding,
+duplicating, deleting and editing profiles.
+
+The RTT control block mirrors J-Link RTT Viewer:
+
+- **Auto detection** takes no parameter.
+- **Address** takes the exact control-block address (`_SEGGER_RTT`), such as
+  `0x20000000`.
+- **Search range** takes one or more `start size` pairs, such as
+  `0x10000000 0x1000, 0x20000000 0x1000`.
+
+The hint under the control changes with the selected mode, and only the
+parameters for the active mode are required.
+
+### Per-session selection and probes
+
+Each conversation selects its own project profile from the compact **J-Link**
+picker in the session header. When a session has a profile, the Host:
+
+1. enumerates attached probes with `JLink.exe -NoGui 1` and `ShowEmuList`
+   (probe-side only; it does not connect to or reset the target);
+2. acquires the profile's pinned probe serial, or the first free detected probe
+   when the serial is empty;
+3. allocates a free local GDB/RTT/SWO port trio and mounts an agent-scoped
+   `jlink` MCP client instance for that session.
+
+The same probe is leased to one session at a time. A second session selecting a
+profile that needs the same busy probe reports the conflict instead of opening
+it twice. Two probes can be leased concurrently by two sessions, each with its
+own MCP instance, ports and project settings. A probe is released when its
+session changes profile or is disposed.
+
+The **Refresh probes** button rescans connected probes and shows their serial,
+product and busy/free state. Runtime lease information is stored in the live
+`jlink-config` settings namespace so all session pickers see it.
+
+Older saved settings with the single-project fields (`jlinkDevice`,
+`jlinkInterface`, `jlinkSpeed`, `jlinkSerial`, `jlinkRttMode`, `jlinkRttAddress`,
+`jlinkRttSearchRanges`, `svdPath`) are migrated into one default project profile.
 
 Saving writes the live `jlink-config` settings namespace (volatile fields).
-The Host half mirrors the values into the `mcp-jlink` MCP client row through
-`ctx.configEditor.editRow`, and DSH reloads `jlink-mcp` with the new
-environment. The current debug connection drops; reconnect the probe after
-saving. The configuration is persisted in the profile's patch layer, not in
+The Host reconciles open sessions, allocates probes and reloads only the
+affected J-Link MCP instances; current debug connections drop and the probe is
+reacquired. The configuration is persisted in the profile's patch layer, not in
 this bundle's files.
 
 Conditional breakpoints, watchpoints and auto-continue after a hit are not
 stored here: the AI sends those GDB commands during a session through
-`gdb_command`. The page configures the GDB executable and how long one tool
-call may wait.
+`gdb_command`.
 
-The Host mirrors the RTT mode into the `mcp-jlink` environment as
-`JLINK_RTT_ADDR` (address mode), `JLINK_RTT_SEARCH_RANGES` (search-range mode),
-or neither (auto detection). A saved `jlinkRttAddress` from an older version
-is treated as address mode when `jlinkRttMode` is absent.
+The Host passes the profile's RTT mode to its MCP instance as `JLINK_RTT_ADDR`
+(address mode), `JLINK_RTT_SEARCH_RANGES` (search-range mode), or neither (auto
+detection). A probe serial is always passed as `JLINK_SERIAL` for the leased
+probe.
 
 ## MCP tools
 
-48 tools exposed under the `jlink` namespace, covering:
+48 tools exposed under the session-local `jlink` namespace, covering:
 
 - J-Link GDB Server lifecycle, persistent GDB sessions and `gdb_command`
   (conditional breakpoints, watchpoints, raw GDB expressions), call stacks,
@@ -63,9 +99,10 @@ is treated as address mode when `jlinkRttMode` is absent.
   memory access;
 - RTT logging, CMSIS-SVD peripheral decoding and Cortex-M fault diagnosis.
 
-Tools are registered with `toolLoading: on-demand`; load the ones a session
-needs with `mcp__jlink__load_tools`, then call e.g.
-`mcp__jlink__check_setup` or `mcp__jlink__gdb_connect`.
+Tools are registered with `toolLoading: on-demand`; a session that selected a
+profile loads the ones it needs with `mcp__jlink__load_tools`, then calls e.g.
+`mcp__jlink__check_setup` or `mcp__jlink__gdb_connect`. Sessions without a
+selected profile do not receive J-Link MCP tools.
 
 ## Bundled debug skill
 
@@ -83,10 +120,9 @@ target.
 ## Defaults on this machine
 
 - `JLINK_INSTALL_DIR`: `C:\Program Files\SEGGER\JLink_V976a`
-- `JLINK_DEVICE`: `XMC4700-1536` (matches the 0x180000-byte flash region in
-  `linker_script.ld`)
-- `SWD` at `4000 kHz`; GDB Server port `2331`, RTT port `19021`, SWO port
-  `2332`; RTT control block in **Auto detection** mode
+- Default profile: `XMC4700-1536`, SWD at `4000 kHz`, RTT in **Auto detection**
+  mode, serial empty (first free probe)
+- Base ports: GDB Server `2331`, RTT `19021`, SWO `2332`
 - GDB: Arm GNU Toolchain 15.2.Rel1
   `D:\tool\arm-gnu-toolchain-15.2.rel1-mingw-w64-i686-arm-none-eabi\bin\arm-none-eabi-gdb.exe`
   (GDB 16.3.90, build arm-15.86), independent of S32DS and DAVE.
@@ -99,8 +135,9 @@ entry additionally carries a local RTT search-range patch. It reads
 The upstream package itself does not support search ranges. The server is started over
 stdio with `node` running
 `runtime/jlink-mcp/node_modules/jlink-mcp/out/mcp/standalone.js`; `npx` and the
-npm registry are not used at runtime. Node.js 18+ is still required, and the
-`args` path in `cordis.patch.yml` must be updated if the bundle directory moves.
+npm registry are not used at runtime. Node.js 18+ is still required. The
+standalone path is resolved relative to the plugin entry, so the bundle can be
+installed in another directory.
 The npm package and its dependencies are MIT/open-source; the SEGGER J-Link
 Software and Documentation Pack and GDB remain separate prerequisites.
 
@@ -108,8 +145,12 @@ Software and Documentation Pack and GDB remain separate prerequisites.
 
 - Requires the proprietary SEGGER J-Link Software and Documentation Pack and a
   physical J-Link probe; the bundle itself contains no hardware code.
-- MCP handshake and tool discovery were smoke-tested during setup. No probe was
-  connected, so reset, flashing, breakpoints, RTT and the GDB bridge remain
-  unverified on hardware. The local search-range patch has passed syntax
-  checks only and has not been tested against a probe.
+- Probe enumeration uses `ShowEmuList`; it lists connected J-Link debuggers and
+  does not connect to the target. Multiple probes can be leased concurrently,
+  but one probe serves one debugging session at a time.
+- Probe enumeration was verified with two attached J-Link probes. Per-session
+  MCP mounting and tool registration were exercised without target hardware;
+  actual target debugging (reset, flashing, breakpoints, RTT and the GDB
+  bridge) remains unverified on hardware. The local search-range patch has
+  passed syntax checks only and has not been tested against a probe.
 - Breakpoints stop the CPU; use RTT for continuous logs.

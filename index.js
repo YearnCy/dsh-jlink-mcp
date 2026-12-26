@@ -1,49 +1,67 @@
-import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // This bundle is linked from the workspace instead of living under the
-// profile's node_modules, so resolve DSH's shipped schema package from the
+// profile's node_modules, so resolve DSH's shipped packages from the
 // installation anchor rather than walking up from the workspace directory.
 const installAnchor = process.env.DSH_INSTALL_DIR
   ? join(process.env.DSH_INSTALL_DIR, 'package.json')
   : join(process.env.DSH_PROFILE_DIR || process.cwd(), 'package.json');
-const schemaModule = createRequire(installAnchor)('@deepseek-ai/schemastery');
+const installRequire = createRequire(installAnchor);
+const schemaModule = installRequire('@deepseek-ai/schemastery');
 const Schema = schemaModule && schemaModule.default ? schemaModule.default : schemaModule;
 
-/**
- * Settings carrier for the J-Link MCP bridge.
- *
- * The fields are volatile, so the Plugins page can edit them live and this
- * plugin can mirror them into the `mcp-jlink` MCP client row without being
- * remounted. The MCP client reloads jlink-mcp when that row's config changes.
- */
 export const name = 'jlink-config';
 
 export const inject = ['configEditor'];
 
+/**
+ * Settings carrier for the J-Link MCP bridge.
+ *
+ * Global machine settings and per-project target profiles live in this one
+ * volatile settings namespace. The Host resolves a session's selected project
+ * profile into a probe lease and mounts an agent-scoped MCP client instance,
+ * so different sessions can use different probes concurrently without sharing
+ * a global tool namespace.
+ */
 export const Config = Schema.object({
+  // Global machine settings.
   jlinkInstallDir: Schema.string().default('C:\\Program Files\\SEGGER\\JLink_V976a').volatile(),
+  jlinkGdbPort: Schema.number().step(1).min(1).max(65535).default(2331).volatile(),
+  jlinkRttPort: Schema.number().step(1).min(1).max(65535).default(19021).volatile(),
+  jlinkSwoPort: Schema.number().step(1).min(1).max(65535).default(2332).volatile(),
+  gdbPath: Schema.string().default('D:\\tool\\arm-gnu-toolchain-15.2.rel1-mingw-w64-i686-arm-none-eabi\\bin\\arm-none-eabi-gdb.exe').volatile(),
+  toolCallTimeoutMs: Schema.number().step(1).min(1000).max(3600000).default(60000).volatile(),
+  startupTimeoutMs: Schema.number().step(1).min(1000).max(3600000).default(180000).volatile(),
+
+  // Project profiles and per-session routing.
+  jlinkProfiles: Schema.string().default('').volatile(),
+  jlinkDefaultProfileId: Schema.string().default('').volatile(),
+  jlinkSessionProfiles: Schema.string().default('{}').volatile(),
+  jlinkWorkspaceProfiles: Schema.string().default('{}').volatile(),
+  jlinkProbeScanNonce: Schema.string().default('').volatile(),
+  jlinkRuntimeJson: Schema.string().default('').volatile(),
+
+  // Legacy single-project fields, kept so an older saved configuration migrates
+  // into the first project profile without losing its target settings.
   jlinkDevice: Schema.string().default('XMC4700-1536').volatile(),
   jlinkInterface: Schema.string().default('SWD').volatile(),
   jlinkSpeed: Schema.number().step(1).min(1).max(100000).default(4000).volatile(),
   jlinkSerial: Schema.string().default('').volatile(),
-  jlinkGdbPort: Schema.number().step(1).min(1).max(65535).default(2331).volatile(),
-  jlinkRttPort: Schema.number().step(1).min(1).max(65535).default(19021).volatile(),
-  jlinkSwoPort: Schema.number().step(1).min(1).max(65535).default(2332).volatile(),
   jlinkRttMode: Schema.string().default('').volatile(),
   jlinkRttAddress: Schema.string().default('').volatile(),
   jlinkRttSearchRanges: Schema.string().default('').volatile(),
   svdPath: Schema.string().default('').volatile(),
-  gdbPath: Schema.string().default('D:\\tool\\arm-gnu-toolchain-15.2.rel1-mingw-w64-i686-arm-none-eabi\\bin\\arm-none-eabi-gdb.exe').volatile(),
-  toolCallTimeoutMs: Schema.number().step(1).min(1000).max(3600000).default(60000).volatile(),
-  startupTimeoutMs: Schema.number().step(1).min(1000).max(3600000).default(180000).volatile(),
 });
 
-const TARGET_ROW_ID = 'mcp-jlink';
+const TARGET_ROW_ID = 'jlink-config';
+const RUNTIME_ENTRY = fileURLToPath(new URL('./runtime/jlink-mcp/node_modules/jlink-mcp/out/mcp/standalone.js', import.meta.url));
 const DEBUG_SKILL_FILE = fileURLToPath(new URL('./skills/jlink-mcp-debug/SKILL.md', import.meta.url));
 const DEBUG_SKILL_DIR = dirname(DEBUG_SKILL_FILE);
+const RTT_MODES = ['auto', 'address', 'range'];
 
 function loadBundledDebugSkill() {
   const raw = readFileSync(DEBUG_SKILL_FILE, 'utf8');
@@ -77,7 +95,7 @@ function loadBundledDebugSkill() {
 function normalizeRttMode(mode, address) {
   const raw = String(mode ?? '').trim().toLowerCase();
   if (raw === 'searchrange' || raw === 'search-range' || raw === 'search_ranges') return 'range';
-  if (raw === 'auto' || raw === 'address' || raw === 'range') return raw;
+  if (RTT_MODES.includes(raw)) return raw;
   return String(address ?? '').trim() !== '' ? 'address' : 'auto';
 }
 
@@ -104,78 +122,137 @@ function normalizeRttSearchRanges(value) {
   return ranges.join(', ');
 }
 
-function readSettings(config) {
+function parseJson(text, fallback) {
+  try {
+    const value = JSON.parse(text);
+    return value === null || value === undefined ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
+function parseProfilesConfig(configValue, legacy) {
+  const stored = parseJson(legacy.jlinkProfiles, null);
+  let profiles = Array.isArray(stored) ? stored : [];
+  if (profiles.length === 0) {
+    const rttAddress = legacy.jlinkRttAddress;
+    profiles = [{
+      id: 'default',
+      name: legacy.jlinkDevice || 'Default project',
+      device: legacy.jlinkDevice || 'XMC4700-1536',
+      interface: legacy.jlinkInterface === 'JTAG' ? 'JTAG' : 'SWD',
+      speed: legacy.jlinkSpeed,
+      serial: legacy.jlinkSerial,
+      rttMode: normalizeRttMode(legacy.jlinkRttMode, rttAddress),
+      rttAddress,
+      rttSearchRanges: legacy.jlinkRttSearchRanges,
+      svdPath: legacy.svdPath,
+    }];
+  }
+  const seen = new Set();
+  profiles = profiles.map((raw, index) => {
+    const item = raw && typeof raw === 'object' ? raw : {};
+    let id = String(item.id ?? '').trim() || `profile-${index + 1}`;
+    while (seen.has(id)) id = `${id}-${index + 1}`;
+    seen.add(id);
+    const device = String(item.device ?? '').trim();
+    const interfaceName = String(item.interface ?? '').toUpperCase() === 'JTAG' ? 'JTAG' : 'SWD';
+    const speed = Number(item.speed);
+    const rttAddress = String(item.rttAddress ?? '').trim();
+    return {
+      id,
+      name: String(item.name ?? '').trim() || device || `Project ${index + 1}`,
+      device: device || 'XMC4700-1536',
+      interface: interfaceName,
+      speed: Number.isInteger(speed) && speed >= 1 && speed <= 100000 ? speed : 4000,
+      serial: String(item.serial ?? '').trim(),
+      rttMode: normalizeRttMode(item.rttMode, rttAddress),
+      rttAddress,
+      rttSearchRanges: String(item.rttSearchRanges ?? '').trim(),
+      svdPath: String(item.svdPath ?? '').trim(),
+    };
+  });
+  const requestedDefault = String(legacy.jlinkDefaultProfileId ?? '').trim();
+  const defaultProfileId = profiles.some((profile) => profile.id === requestedDefault) ? requestedDefault : profiles[0].id;
+  return { profiles, defaultProfileId };
+}
+
+function readGlobal(config) {
   const text = (ref) => String(ref.get() ?? '').trim();
   const integer = (ref, fallback) => {
     const value = Number(ref.get());
     return Number.isFinite(value) ? Math.trunc(value) : fallback;
   };
-  const iface = text(config.jlinkInterface).toUpperCase() === 'JTAG' ? 'JTAG' : 'SWD';
-  const rttAddress = text(config.jlinkRttAddress);
-  const rttMode = normalizeRttMode(text(config.jlinkRttMode), rttAddress);
   return {
     installDir: text(config.jlinkInstallDir),
-    device: text(config.jlinkDevice),
-    iface,
-    speed: integer(config.jlinkSpeed, 4000),
-    serial: text(config.jlinkSerial),
     gdbPort: integer(config.jlinkGdbPort, 2331),
     rttPort: integer(config.jlinkRttPort, 19021),
     swoPort: integer(config.jlinkSwoPort, 2332),
-    rttMode,
-    rttAddress: rttMode === 'address' ? parseRttAddress(rttAddress) : '',
-    rttSearchRanges: rttMode === 'range' ? normalizeRttSearchRanges(text(config.jlinkRttSearchRanges)) : '',
-    svdPath: text(config.svdPath),
     gdbPath: text(config.gdbPath),
     toolCallTimeoutMs: integer(config.toolCallTimeoutMs, 60000),
     startupTimeoutMs: integer(config.startupTimeoutMs, 180000),
   };
 }
 
-function desiredEnv(settings) {
+function readModel(config) {
+  const text = (ref) => String(ref.get() ?? '').trim();
+  const global = readGlobal(config);
+  const legacy = {
+    jlinkProfiles: text(config.jlinkProfiles),
+    jlinkDefaultProfileId: text(config.jlinkDefaultProfileId),
+    jlinkDevice: text(config.jlinkDevice),
+    jlinkInterface: text(config.jlinkInterface),
+    jlinkSpeed: Math.trunc(Number(config.jlinkSpeed.get())) || 4000,
+    jlinkSerial: text(config.jlinkSerial),
+    jlinkRttMode: text(config.jlinkRttMode),
+    jlinkRttAddress: text(config.jlinkRttAddress),
+    jlinkRttSearchRanges: text(config.jlinkRttSearchRanges),
+    svdPath: text(config.svdPath),
+  };
+  const { profiles, defaultProfileId } = parseProfilesConfig(text(config.jlinkProfiles), legacy);
+  const sessionProfiles = parseJson(text(config.jlinkSessionProfiles), {});
+  const workspaceProfiles = parseJson(text(config.jlinkWorkspaceProfiles), {});
+  const probeScanNonce = text(config.jlinkProbeScanNonce);
+  const sessionMap = sessionProfiles && typeof sessionProfiles === 'object' && !Array.isArray(sessionProfiles) ? sessionProfiles : {};
+  const workspaceMap = workspaceProfiles && typeof workspaceProfiles === 'object' && !Array.isArray(workspaceProfiles) ? workspaceProfiles : {};
+  const signature = JSON.stringify([global, profiles, defaultProfileId, sessionMap, workspaceMap]);
+  return { global, profiles, defaultProfileId, sessionProfiles: sessionMap, workspaceProfiles: workspaceMap, probeScanNonce, signature };
+}
+
+function profileEnv(profile, global, probeSerial, ports) {
+  const rttMode = normalizeRttMode(profile.rttMode, profile.rttAddress);
   return {
-    JLINK_INSTALL_DIR: settings.installDir,
-    JLINK_DEVICE: settings.device,
-    JLINK_INTERFACE: settings.iface,
-    JLINK_SPEED: String(settings.speed),
-    JLINK_SERIAL: settings.serial,
-    JLINK_GDB_PORT: String(settings.gdbPort),
-    JLINK_RTT_PORT: String(settings.rttPort),
-    JLINK_SWO_PORT: String(settings.swoPort),
-    JLINK_RTT_ADDR: settings.rttAddress,
-    JLINK_RTT_SEARCH_RANGES: settings.rttSearchRanges,
-    SVD_PATH: settings.svdPath,
-    GDB_PATH: settings.gdbPath,
+    JLINK_INSTALL_DIR: global.installDir,
+    JLINK_DEVICE: profile.device,
+    JLINK_INTERFACE: profile.interface,
+    JLINK_SPEED: String(profile.speed),
+    JLINK_SERIAL: probeSerial,
+    JLINK_GDB_PORT: String(ports.gdbPort),
+    JLINK_RTT_PORT: String(ports.rttPort),
+    JLINK_SWO_PORT: String(ports.swoPort),
+    JLINK_RTT_ADDR: rttMode === 'address' ? parseRttAddress(profile.rttAddress) : '',
+    JLINK_RTT_SEARCH_RANGES: rttMode === 'range' ? normalizeRttSearchRanges(profile.rttSearchRanges) : '',
+    SVD_PATH: profile.svdPath,
+    GDB_PATH: global.gdbPath,
   };
 }
 
-function applyToRow(current, settings) {
+function mcpConfigFor(env, global) {
   return {
-    ...current,
-    env: {
-      ...(current.env && typeof current.env === 'object' ? current.env : {}),
-      ...desiredEnv(settings),
-    },
-    toolCallTimeoutMs: settings.toolCallTimeoutMs,
-    startupTimeoutMs: settings.startupTimeoutMs,
+    serverName: 'jlink',
+    transport: 'stdio',
+    command: process.platform === 'win32' ? 'node' : 'node',
+    args: [RUNTIME_ENTRY],
+    env,
+    toolLoading: 'on-demand',
+    startupTimeoutMs: global.startupTimeoutMs,
+    toolCallTimeoutMs: global.toolCallTimeoutMs,
+    closeTimeoutMs: 5000,
+    failOnStartupError: false,
   };
-}
-
-function differsFromRow(current, settings) {
-  if (Number(current.toolCallTimeoutMs) !== settings.toolCallTimeoutMs) return true;
-  if (Number(current.startupTimeoutMs) !== settings.startupTimeoutMs) return true;
-  const env = current.env && typeof current.env === 'object' ? current.env : {};
-  for (const [key, value] of Object.entries(desiredEnv(settings))) {
-    if (String(env[key] ?? '') !== value) return true;
-  }
-  return false;
 }
 
 export function apply(ctx, config) {
-  // Both events below can fire in an async context descended from the HMR
-  // transaction that applies the settings document. Mirroring into mcp-jlink
-  // calls configEditor.editRow, which needs its own HMR transaction, so schedule
-  // that work with the HMR transaction context exited.
   const outsideTransaction = (callback) => {
     const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : undefined;
     const transactions = hmr && hmr.executing;
@@ -206,42 +283,344 @@ export function apply(ctx, config) {
     }, 'jlink-mcp: bundled debug skill');
   });
 
-  const findTargetRow = () => {
+  const findRow = (id) => {
     for (const entry of ctx.loader.entries()) {
-      if (entry.options && entry.options.id === TARGET_ROW_ID) return entry;
+      if (entry.options && entry.options.id === id) return entry;
     }
     return undefined;
   };
 
-  const sync = async () => {
-    const entry = findTargetRow();
-    if (entry === undefined) return;
-    const settings = readSettings(config);
-    const current = entry.options.config ?? {};
-    if (!differsFromRow(current, settings)) return;
-    await ctx.configEditor.editRow(entry, (currentConfig) => applyToRow(currentConfig, settings));
+  let mcpModulePromise;
+  const getMcpModule = () => {
+    if (!mcpModulePromise) {
+      mcpModulePromise = import(pathToFileURL(installRequire.resolve('@deepseek-ai/dsh-mcp-client')).href)
+        .catch((error) => {
+          mcpModulePromise = undefined;
+          throw error;
+        });
+    }
+    return mcpModulePromise;
   };
 
-  let tail = Promise.resolve();
-  const scheduleSync = () => {
-    const run = () => sync().catch((error) => {
-      warn('could not apply settings to mcp-jlink', error);
+  const agentStates = new Map();
+  const leaseOwners = new Map();
+  const sessionOps = new Map();
+  let currentModel = null;
+  let lastScanNonce = null;
+  let scanGeneration = 0;
+  let probeCache = { at: 0, probes: [], error: '', ok: false };
+
+  const enqueue = (sessionId, task) => {
+    const previous = sessionOps.get(sessionId) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(task).catch((error) => {
+      warn(`session ${sessionId} J-Link operation failed`, error);
     });
-    tail = tail.then(run, run);
+    sessionOps.set(sessionId, next);
+    void next.finally(() => {
+      if (sessionOps.get(sessionId) === next) sessionOps.delete(sessionId);
+    });
   };
 
-  ctx.on('loader/volatile-update', () => { outsideTransaction(() => { scheduleSync(); }); });
-  // Settings-form saves resolve the volatile refs before the Loader reconciles,
-  // so they emit no loader/volatile-update. The settings service announces the
-  // changed document revision after the write instead.
-  ctx.on('settings/document-updated', (namespace) => {
-    if (namespace === 'jlink-config') outsideTransaction(() => { scheduleSync(); });
+  const scanProbes = async (force = false) => {
+    if (!force && Date.now() - probeCache.at < 3000) return probeCache;
+    const installDir = (currentModel ? currentModel.global.installDir : readGlobal(config).installDir) || '';
+    const exe = join(installDir, process.platform === 'win32' ? 'JLink.exe' : 'JLinkExe');
+    const generation = ++scanGeneration;
+    const result = await new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      let timer;
+      let child;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { child?.kill(); } catch {}
+        resolve(value);
+      };
+      try {
+        child = spawn(exe, ['-NoGui', '1'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      } catch (error) {
+        finish({ ok: false, error: error && error.message ? error.message : String(error), probes: [] });
+        return;
+      }
+      timer = setTimeout(() => { finish({ ok: false, error: 'probe enumeration timed out', probes: [] }); }, 15000);
+      child.on('error', (error) => { finish({ ok: false, error: error && error.message ? error.message : String(error), probes: [] }); });
+      child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+      child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+      child.stdin.on('error', () => {});
+      child.on('exit', () => {
+        const probes = [];
+        const linePattern = /J-Link\[(\d+)\]:\s*Connection:\s*([^,]+),\s*Serial number:\s*([^,]+),\s*ProductName:\s*([^,\r\n]+)(?:,\s*Nickname:\s*([^\r\n]+))?/g;
+        let match;
+        while ((match = linePattern.exec(stdout)) !== null) {
+          probes.push({
+            serial: match[3].trim(),
+            connection: match[2].trim(),
+            product: match[4].trim(),
+            nickname: (match[5] || '').trim(),
+          });
+        }
+        finish({ ok: true, probes, error: probes.length === 0 ? (stdout.includes('Cannot connect to the probe') ? 'no J-Link probe found' : '') : '' });
+      });
+      try {
+        child.stdin.write('ShowEmuList\nexit\n');
+        child.stdin.end();
+      } catch (error) {
+        finish({ ok: false, error: error && error.message ? error.message : String(error), probes: [] });
+      }
+    });
+    if (generation !== scanGeneration) return probeCache;
+    probeCache = { at: Date.now(), probes: result.probes, ok: result.ok, error: result.error || '' };
+    return probeCache;
+  };
+
+  const buildRuntimeSnapshot = () => {
+    const sessions = {};
+    for (const [sessionId, state] of agentStates) {
+      sessions[sessionId] = {
+        profileId: state.profileId,
+        probeSerial: state.probeSerial || '',
+        ports: state.ports || null,
+        status: state.status,
+        error: state.error || '',
+      };
+    }
+    const leases = {};
+    for (const [serial, sessionId] of leaseOwners) leases[serial] = sessionId;
+    return {
+      scannedAt: probeCache.at || 0,
+      scanError: probeCache.error || '',
+      probes: probeCache.probes || [],
+      volumes: {
+        probes: probeCache.probes || [],
+        leases,
+        sessions,
+      },
+    };
+  };
+
+  let runtimeWriteTail = Promise.resolve();
+  let lastRuntimeJson = null;
+  const queueRuntimeWrite = (force = false) => {
+    const snapshot = buildRuntimeSnapshot();
+    const json = JSON.stringify(snapshot);
+    if (!force && json === lastRuntimeJson) return;
+    runtimeWriteTail = runtimeWriteTail.then(async () => {
+      const entry = findRow(TARGET_ROW_ID);
+      if (!entry) return;
+      const current = entry.options.config ?? {};
+      if (String(current.jlinkRuntimeJson ?? '') === json) {
+        lastRuntimeJson = json;
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        outsideTransaction(() => {
+          Promise.resolve(ctx.configEditor.editRow(entry, (currentConfig) => ({
+            ...currentConfig,
+            jlinkRuntimeJson: json,
+          }))).then(resolve, reject);
+        });
+      });
+      lastRuntimeJson = json;
+    }).catch((error) => {
+      warn('could not persist J-Link runtime state', error);
+    });
+  };
+
+  const allocatePorts = (global, exceptSessionId) => {
+    const used = new Set();
+    for (const [id, state] of agentStates) {
+      if (id === exceptSessionId || !state.ports) continue;
+      used.add(state.ports.gdbPort);
+      used.add(state.ports.rttPort);
+      used.add(state.ports.swoPort);
+    }
+    for (let offset = 0; offset < 100; offset += 1) {
+      const candidate = {
+        gdbPort: global.gdbPort + offset,
+        rttPort: global.rttPort + offset,
+        swoPort: global.swoPort + offset,
+      };
+      if (candidate.gdbPort > 65535 || candidate.rttPort > 65535 || candidate.swoPort > 65535) break;
+      if (!used.has(candidate.gdbPort) && !used.has(candidate.rttPort) && !used.has(candidate.swoPort)) return candidate;
+    }
+    throw new Error('no free local ports available for the J-Link MCP instance');
+  };
+
+  const releaseState = async (sessionId, state, options = {}) => {
+    try { await state?.fiber?.dispose?.(); } catch (error) { warn(`could not dispose J-Link MCP instance for ${sessionId}`, error); }
+    if (state?.probeSerial && leaseOwners.get(state.probeSerial) === sessionId) leaseOwners.delete(state.probeSerial);
+    if (options.removeState !== false) agentStates.delete(sessionId);
+  };
+
+  const desiredProfileFor = (model, sessionId) => {
+    const profileId = String(model.sessionProfiles[sessionId] ?? '').trim();
+    if (!profileId) return { profileId: '', profile: null };
+    const profile = model.profiles.find((item) => item.id === profileId);
+    return { profileId, profile: profile || null };
+  };
+
+  const desiredEnvSignature = (profile, global, probeSerial, ports) => JSON.stringify(profileEnv(profile, global, probeSerial, ports));
+
+  const ensureAgentInternal = async (agent) => {
+    const sessionId = agent.id;
+    const model = currentModel || readModel(config);
+    const { profileId, profile } = desiredProfileFor(model, sessionId);
+    const existing = agentStates.get(sessionId);
+    if (!profileId) {
+      if (existing) await releaseState(sessionId, existing);
+      if (existing) queueRuntimeWrite();
+      return;
+    }
+    if (!profile) {
+      if (existing) await releaseState(sessionId, existing);
+      agentStates.set(sessionId, { profileId, probeSerial: '', ports: null, status: 'error', error: `profile "${profileId}" no longer exists` });
+      queueRuntimeWrite();
+      return;
+    }
+    if (existing && existing.status === 'connected' && existing.fiber && existing.profileId === profileId) {
+      existing.agent = agent;
+      const sameEnv = desiredEnvSignature(profile, model.global, existing.probeSerial, existing.ports) === existing.envSignature;
+      if (sameEnv) {
+        // Keep a healthy lease. Refresh only the cached display state.
+        queueRuntimeWrite();
+        return;
+      }
+    }
+    if (existing) await releaseState(sessionId, existing);
+
+    const connecting = { agent, profileId, probeSerial: '', ports: null, status: 'connecting', error: '' };
+    agentStates.set(sessionId, connecting);
+    queueRuntimeWrite();
+
+    try {
+      const scan = await scanProbes(false);
+      const selectedSerial = profile.serial;
+      let probeSerial = '';
+      if (selectedSerial) {
+        if (!scan.probes.some((probe) => probe.serial === selectedSerial)) {
+          throw new Error(`J-Link probe ${selectedSerial} is not connected`);
+        }
+        const owner = leaseOwners.get(selectedSerial);
+        if (owner && owner !== sessionId) throw new Error(`J-Link probe ${selectedSerial} is busy (session ${owner})`);
+        probeSerial = selectedSerial;
+      } else {
+        const free = scan.probes.find((probe) => !leaseOwners.has(probe.serial));
+        if (!free) throw new Error(scan.probes.length === 0 ? 'no J-Link probe detected' : 'no free J-Link probe available');
+        probeSerial = free.serial;
+      }
+      const ports = allocatePorts(model.global, sessionId);
+      const env = profileEnv(profile, model.global, probeSerial, ports);
+      leaseOwners.set(probeSerial, sessionId);
+      connecting.probeSerial = probeSerial;
+      connecting.ports = ports;
+      connecting.envSignature = JSON.stringify(env);
+      const mcpModule = await getMcpModule();
+      const fiber = agent.ctx.plugin(mcpModule, mcpConfigFor(env, model.global));
+      await fiber.await();
+      // The session may have changed selection or been disposed while the MCP
+      // client was starting. In that case, tear the instance down immediately.
+      const latest = agentStates.get(sessionId);
+      if (!latest || latest !== connecting) {
+        await fiber.dispose().catch((error) => warn(`could not dispose stale J-Link MCP instance for ${sessionId}`, error));
+        if (leaseOwners.get(probeSerial) === sessionId && agentStates.get(sessionId) !== connecting) leaseOwners.delete(probeSerial);
+        queueRuntimeWrite();
+        return;
+      }
+      connecting.fiber = fiber;
+      connecting.status = 'connected';
+      queueRuntimeWrite();
+    } catch (error) {
+      if (leaseOwners.get(connecting.probeSerial) === sessionId) leaseOwners.delete(connecting.probeSerial);
+      connecting.status = 'error';
+      connecting.error = error && error.message ? error.message : String(error);
+      queueRuntimeWrite();
+    }
+  };
+
+  const ensureAgent = (agent) => {
+    enqueue(agent.id, () => ensureAgentInternal(agent));
+  };
+
+  ctx.on('agent/created', async (payload) => {
+    const agent = payload && payload.agent ? payload.agent : payload;
+    if (!agent || !agent.id || !agent.ctx) return;
+    await new Promise((resolve) => {
+      enqueue(agent.id, async () => {
+        try { await ensureAgentInternal(agent); } finally { resolve(); }
+      });
+    });
   });
 
-  // Reconcile a settings override saved in an earlier run with the MCP row.
-  // When both already agree this is a no-op.
+  ctx.on('agent/disposed', (payload) => {
+    const agent = payload && payload.agent ? payload.agent : payload;
+    const sessionId = agent && agent.id;
+    if (!sessionId) return;
+    enqueue(sessionId, async () => {
+      const state = agentStates.get(sessionId);
+      if (state) {
+        await releaseState(sessionId, state);
+        queueRuntimeWrite();
+      }
+    });
+  });
+
+  let reconcileTail = Promise.resolve();
+  const scheduleReconcile = () => {
+    const run = async () => {
+      const model = readModel(config);
+      const nonce = model.probeScanNonce;
+      const nonceChanged = nonce !== lastScanNonce;
+      const modelChanged = !currentModel || currentModel.signature !== model.signature;
+      if (!modelChanged && !nonceChanged) return;
+      currentModel = model;
+      lastScanNonce = nonce;
+      if (nonceChanged || probeCache.at === 0) {
+        await scanProbes(true);
+      }
+      if (modelChanged) {
+        const liveAgents = new Map();
+        for (const state of agentStates.values()) if (state.agent) liveAgents.set(state.agent.id, state.agent);
+        if (ctx.get('agents') && typeof ctx.get('agents').list === 'function') {
+          for (const agent of ctx.get('agents').list()) liveAgents.set(agent.id, agent);
+        }
+        for (const agent of liveAgents.values()) ensureAgent(agent);
+      }
+      queueRuntimeWrite();
+    };
+    reconcileTail = reconcileTail.then(run, run).catch((error) => {
+      warn('could not reconcile J-Link configuration', error);
+    });
+  };
+
+  ctx.on('loader/volatile-update', () => { outsideTransaction(() => { scheduleReconcile(); }); });
+  ctx.on('settings/document-updated', (namespace) => {
+    if (namespace === 'jlink-config') outsideTransaction(() => { scheduleReconcile(); });
+  });
+
   ctx.effect(() => {
-    const timer = setTimeout(() => { outsideTransaction(() => { scheduleSync(); }); }, 0);
-    return () => { clearTimeout(timer); };
-  }, 'jlink-config: initial sync');
+    const timer = setTimeout(() => {
+      outsideTransaction(() => { scheduleReconcile(); });
+    }, 0);
+    const scanTimer = setInterval(() => {
+      // Refresh the probe list shown in the settings and session pickers while
+      // the plugin is mounted. Enumeration does not connect to a target.
+      if (currentModel) {
+        outsideTransaction(() => {
+          scanProbes(false).then(() => queueRuntimeWrite()).catch((error) => warn('probe refresh failed', error));
+        });
+      }
+    }, 10000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(scanTimer);
+      for (const [sessionId, state] of [...agentStates]) {
+        void releaseState(sessionId, state, { removeState: false });
+      }
+      agentStates.clear();
+      leaseOwners.clear();
+    };
+  }, 'jlink-config: resource pool');
 }

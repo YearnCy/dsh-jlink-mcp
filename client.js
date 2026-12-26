@@ -1,10 +1,11 @@
 /*
- * J-Link MCP configuration page.
+ * J-Link MCP configuration page and per-session project selector.
  *
  * Registered on the bundle page and on the `jlink-config` row page of
  * @local/dsh-jlink-mcp. Values come from the Host settings namespace
- * `jlink-config`; saving writes that namespace and the Host half mirrors the
- * values into the mcp-jlink row, which reloads jlink-mcp with the new env.
+ * `jlink-config`: global machine settings, a list of project profiles and
+ * per-session profile selections. The Host allocates a connected J-Link probe
+ * and mounts the MCP client instance for each session that selects a profile.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-jlink-mcp',
@@ -17,18 +18,29 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       summary: '{iface} · {speed} kHz · {device}',
-      intro: '保存后 DSH 会重新加载 jlink-mcp 服务，并用新参数重启 J-Link GDB Server；当前调试连接会断开，需要重新连接目标。',
+      intro: '全局设置适用于整台电脑；项目配置按芯片/调试目标分别保存。每个对话在会话头部选择自己的项目配置，Host 会在连接时占用对应的 J-Link 探针。',
       loading: '正在读取 J-Link 配置…',
       unavailable: 'J-Link 配置暂不可用。请确认插件已启用并且 Host 设置服务已就绪。',
       readOnly: '当前设置文档为只读，无法保存。',
-      groupProbe: '探针与目标',
-      groupProbeDesc: '连接 J-Link 探针和芯片的参数。修改接口或速率会重启 GDB Server。',
-      groupTarget: 'RTT 与寄存器符号',
-      groupTargetDesc: '可选文件与地址。填写后 AI 可以按外设寄存器名和位域解读，并在复位后恢复 RTT 采集。',
-      groupGdb: 'GDB 行为',
-      groupGdbDesc: 'GDB 程序路径和等待上限。条件断点、观察点以及断点命中后的自动继续等行为由 AI 在调试会话中通过 gdb_command 发送给 GDB；这里控制使用哪个 GDB，以及单次工具调用的等待时间。',
+      groupGlobal: '全局设置',
+      groupGlobalDesc: '与具体项目无关的本机设置：J-Link 软件目录、GDB 程序、基础端口和等待上限。多个探针同时工作时，Host 会从这些基础端口自动分配互不冲突的端口。',
+      groupProjects: '项目与芯片配置',
+      groupProjectsDesc: '每个项目保存自己的目标芯片、接口、速率、RTT 控制块、探针序列号和 CMSIS-SVD 文件。探针序列号留空时自动占用一个空闲 J-Link；同一探针同一时间只供一个会话调试。',
+      groupProjectEdit: '当前编辑的项目配置',
       label_jlinkInstallDir: 'J-Link 安装目录',
       hint_jlinkInstallDir: '包含 JLink.exe 和 JLinkGDBServerCL.exe 的目录。',
+      label_jlinkGdbPort: 'GDB Server 基础端口',
+      hint_jlinkGdbPort: '默认 2331；同时运行多个探针实例时，Host 会在此基础上顺延分配。',
+      label_jlinkRttPort: 'RTT telnet 基础端口',
+      hint_jlinkRttPort: '默认 19021；同时运行多个探针实例时，Host 会在此基础上顺延分配。',
+      label_jlinkSwoPort: 'SWO telnet 基础端口',
+      hint_jlinkSwoPort: '默认 2332；同时运行多个探针实例时，Host 会在此基础上顺延分配。',
+      label_gdbPath: 'GDB 程序',
+      hint_gdbPath: 'arm-none-eabi-gdb 或 gdb-multiarch 的完整路径。留空则使用 PATH 中的 arm-none-eabi-gdb。',
+      label_toolCallTimeoutMs: '单次工具等待上限（毫秒）',
+      hint_toolCallTimeoutMs: '限制一次 MCP 工具调用等待多久，例如 gdb_command 等待命中断点或继续执行。默认 60000。',
+      label_startupTimeoutMs: '服务启动超时（毫秒）',
+      hint_startupTimeoutMs: '等待单个会话的 J-Link MCP 服务完成首次连接的时间，默认 180000。',
       label_jlinkDevice: '目标设备',
       hint_jlinkDevice: 'J-Link 设备列表中的精确名称。XMC4700 的 1.5 MB Flash 型号为 XMC4700-1536。',
       label_jlinkInterface: '调试接口',
@@ -36,37 +48,20 @@ window.__ModuleLoader__.load({
       label_jlinkSpeed: '时钟速率（kHz）',
       hint_jlinkSpeed: 'SWD/JTAG 时钟，常用 4000；线缆较长或信号质量差时降低，例如 1000。',
       label_jlinkSerial: '探针序列号',
-      hint_jlinkSerial: '连接多个 J-Link 时填写；留空自动选择。',
-      label_jlinkGdbPort: 'GDB Server 端口',
-      hint_jlinkGdbPort: 'JLinkGDBServerCL 监听端口，默认 2331。',
-      label_jlinkRttPort: 'RTT telnet 端口',
-      hint_jlinkRttPort: 'RTT 日志的 telnet 端口，默认 19021。',
-      label_jlinkSwoPort: 'SWO telnet 端口',
-      hint_jlinkSwoPort: 'SWO 输出端口，默认 2332。',
+      hint_jlinkSerial: '留空自动占用一个空闲 J-Link；电脑接入多个探针时填写序列号可固定使用指定探针。',
+      label_jlinkRttAddress: 'RTT 控制块地址',
+      label_jlinkRttSearchRanges: 'RTT 控制块搜索范围',
+      label_svdPath: 'CMSIS-SVD 文件',
+      hint_svdPath: '可选，SVD 或 XML 文件的完整路径，用于外设寄存器按位域解码。',
       label_rttControlBlock: 'RTT 控制块',
       rttModeAuto: '自动检测',
       rttModeAddress: '指定地址',
       rttModeRange: '搜索范围',
-      label_jlinkRttAddress: 'RTT 控制块地址',
-      label_jlinkRttSearchRanges: 'RTT 控制块搜索范围',
       hint_jlinkRttMode_auto: 'J-Link 自动查找 RTT 控制块，不需要填写地址或范围；复位或烧录后可能无法自动恢复采集。',
       hint_jlinkRttMode_address: '输入 RTT 控制块的地址，通常是固件中 _SEGGER_RTT 符号的地址，例如 0x20000000。复位或烧录后按此地址重新开始采集。',
       hint_jlinkRttMode_range: '输入一个或多个 RTT 控制块可能所在的地址范围。语法：<起始地址 [十六进制]> <范围大小>[, <另一个起始地址> <范围大小>, ...] 示例：0x10000000 0x1000, 0x20000000 0x1000。',
-      label_svdPath: 'CMSIS-SVD 文件',
-      hint_svdPath: '可选，SVD 或 XML 文件的完整路径，用于外设寄存器按位域解码。',
-      label_gdbPath: 'GDB 程序',
-      hint_gdbPath: 'arm-none-eabi-gdb 或 gdb-multiarch 的完整路径。留空则使用 PATH 中的 arm-none-eabi-gdb。',
-      label_toolCallTimeoutMs: '单次工具等待上限（毫秒）',
-      hint_toolCallTimeoutMs: '限制一次 MCP 工具调用等待多久，例如 gdb_command 等待命中断点或继续执行。默认 60000。',
-      label_startupTimeoutMs: '服务启动超时（毫秒）',
-      hint_startupTimeoutMs: '等待 MCP 服务完成首次连接的时间。首次通过 npx 下载可能较慢，默认 180000。',
-      save: '保存并应用',
-      saving: '正在保存…',
-      discard: '撤销修改',
-      footerHint: '保存会重启 J-Link 服务并断开当前调试连接，需要重新连接目标。',
-      noticeSaved: '已保存并提交；DSH 正在按新配置重新加载 J-Link 服务，当前调试连接会断开。',
-      noticeInvalid: '请先修正标出的字段。',
-      noticeRejected: '保存被拒绝，设置可能已在别处更新；你的修改仍保留，可再次保存。',
+      label_profileName: '项目名称',
+      hint_profileName: '用于在设置页和会话选择器里区分不同项目或芯片。',
       choose: '选择',
       choosing: '选择中…',
       chooseAria: '选择{label}',
@@ -82,24 +77,65 @@ window.__ModuleLoader__.load({
       errRttAddrRequired: '请选择自动检测或搜索范围，或输入 RTT 控制块地址。',
       errRttRange: '请按“起始地址 范围大小”的格式填写一个或多个范围，多个范围用逗号分隔，例如 0x10000000 0x1000, 0x20000000 0x1000。',
       errRttRangeRequired: '请选择自动检测或指定地址，或输入至少一个搜索范围。',
-      errPortConflict: 'GDB、RTT 和 SWO 端口不能相同。',
       errSave: '保存失败：',
+      save: '保存并应用',
+      saving: '正在保存…',
+      discard: '撤销修改',
+      footerHint: '保存后，已打开会话的 J-Link 实例会按新配置重新分配探针并重启；当前调试连接会断开。',
+      noticeSaved: '已保存并提交；Host 会按新配置重新分配探针并加载 J-Link 服务，当前调试连接会断开。',
+      noticeInvalid: '请先修正标出的字段。',
+      noticeRejected: '保存被拒绝，设置可能已在别处更新；你的修改仍保留，可再次保存。',
+      projects: '项目配置',
+      addProfile: '新增项目',
+      duplicateProfile: '复制当前',
+      removeProfile: '删除当前',
+      editProfile: '编辑',
+      profileDefault: '默认',
+      defaultHint: '默认项目仅用于新建会话的初始选择；每个会话仍可单独选择自己的项目配置。',
+      profileEmpty: '还没有项目配置，点击“新增项目”创建。',
+      profileCount: '共 {count} 个项目配置',
+      probeScan: '刷新探针',
+      probeScanning: '正在扫描…',
+      probesTitle: '已接入的 J-Link 探针',
+      probesEmpty: '未检测到 J-Link 探针。',
+      probeBusy: '使用中',
+      probeFree: '空闲',
+      probeScanError: '探针扫描失败：',
+      profileSerialAuto: '自动',
+      pickerTitle: 'J-Link 项目配置',
+      pickerPlaceholder: '不使用 J-Link',
+      pickerDisabled: '设置不可写',
+      pickerStatusConnecting: '连接中',
+      pickerStatusConnected: '已就绪',
+      pickerStatusError: '不可用',
+      pickerProbe: '探针 {serial}',
     };
 
     const EN = {
       summary: '{iface} · {speed} kHz · {device}',
-      intro: 'Saving reloads the jlink-mcp service and restarts J-Link GDB Server with the new settings. The current debug connection drops and must reconnect to the target.',
+      intro: 'Global settings apply to this computer. Project profiles hold chip and debug-target settings. Each conversation selects its own project profile in the session header, and the Host acquires the matching J-Link probe when connecting.',
       loading: 'Reading J-Link settings…',
       unavailable: 'J-Link settings are unavailable. Check that the plugin is enabled and the Host settings service is ready.',
       readOnly: 'The settings document is read-only; changes cannot be saved.',
-      groupProbe: 'Probe and target',
-      groupProbeDesc: 'Connection settings for the J-Link probe and chip. Changing the interface or speed restarts GDB Server.',
-      groupTarget: 'RTT and register symbols',
-      groupTargetDesc: 'Optional files and address. They let the AI decode peripheral registers by name and recover RTT collection after a reset.',
-      groupGdb: 'GDB behaviour',
-      groupGdbDesc: 'GDB executable and wait limits. Conditional breakpoints, watchpoints and auto-continue after a hit are sent to GDB by the AI through gdb_command during a debug session; here you choose which GDB runs and how long one tool call may wait.',
+      groupGlobal: 'Global settings',
+      groupGlobalDesc: 'Machine-wide settings independent of a project: J-Link software directory, GDB executable, base ports and wait limits. When several probes run at once, the Host allocates non-conflicting ports starting from these base values.',
+      groupProjects: 'Projects and chips',
+      groupProjectsDesc: 'Each project stores its target device, interface, speed, RTT control block, probe serial and CMSIS-SVD file. Leave the probe serial empty to acquire a free J-Link automatically; one probe serves only one debugging session at a time.',
+      groupProjectEdit: 'Editing project profile',
       label_jlinkInstallDir: 'J-Link installation directory',
       hint_jlinkInstallDir: 'Directory containing JLink.exe and JLinkGDBServerCL.exe.',
+      label_jlinkGdbPort: 'GDB Server base port',
+      hint_jlinkGdbPort: 'Default 2331. When several probe instances run at once, the Host allocates ports from this base.',
+      label_jlinkRttPort: 'RTT telnet base port',
+      hint_jlinkRttPort: 'Default 19021. When several probe instances run at once, the Host allocates ports from this base.',
+      label_jlinkSwoPort: 'SWO telnet base port',
+      hint_jlinkSwoPort: 'Default 2332. When several probe instances run at once, the Host allocates ports from this base.',
+      label_gdbPath: 'GDB executable',
+      hint_gdbPath: 'Full path to arm-none-eabi-gdb or gdb-multiarch. Leave empty to use arm-none-eabi-gdb from PATH.',
+      label_toolCallTimeoutMs: 'Tool wait limit (ms)',
+      hint_toolCallTimeoutMs: 'Maximum time one MCP tool call may wait, such as gdb_command waiting for a breakpoint or for execution to continue. Default 60000.',
+      label_startupTimeoutMs: 'Server startup timeout (ms)',
+      hint_startupTimeoutMs: 'Time allowed for one session’s J-Link MCP server to make its first connection. Default 180000.',
       label_jlinkDevice: 'Target device',
       hint_jlinkDevice: 'Exact name in the J-Link device list. The 1.5 MB Flash XMC4700 part is XMC4700-1536.',
       label_jlinkInterface: 'Debug interface',
@@ -107,37 +143,20 @@ window.__ModuleLoader__.load({
       label_jlinkSpeed: 'Clock speed (kHz)',
       hint_jlinkSpeed: 'SWD/JTAG clock, commonly 4000. Lower it for long cables or poor signal quality, for example 1000.',
       label_jlinkSerial: 'Probe serial number',
-      hint_jlinkSerial: 'Set when several J-Link probes are connected; leave empty to pick automatically.',
-      label_jlinkGdbPort: 'GDB Server port',
-      hint_jlinkGdbPort: 'Port JLinkGDBServerCL listens on, default 2331.',
-      label_jlinkRttPort: 'RTT telnet port',
-      hint_jlinkRttPort: 'Telnet port for RTT logs, default 19021.',
-      label_jlinkSwoPort: 'SWO telnet port',
-      hint_jlinkSwoPort: 'Port for SWO output, default 2332.',
+      hint_jlinkSerial: 'Leave empty to acquire a free J-Link automatically; set a serial to pin this project to one connected probe.',
+      label_jlinkRttAddress: 'RTT control block address',
+      label_jlinkRttSearchRanges: 'RTT control block search ranges',
+      label_svdPath: 'CMSIS-SVD file',
+      hint_svdPath: 'Optional full path to an SVD or XML file for decoding peripheral register fields.',
       label_rttControlBlock: 'RTT control block',
       rttModeAuto: 'Auto detection',
       rttModeAddress: 'Address',
       rttModeRange: 'Search range',
-      label_jlinkRttAddress: 'RTT control block address',
-      label_jlinkRttSearchRanges: 'RTT control block search ranges',
       hint_jlinkRttMode_auto: 'J-Link locates the RTT control block automatically; no address or range is needed. After a reset or flash it may not be able to recover collection automatically.',
       hint_jlinkRttMode_address: 'Address of the RTT control block, usually the firmware symbol _SEGGER_RTT, for example 0x20000000. Collection restarts at this address after a reset or flash.',
       hint_jlinkRttMode_range: 'Enter one or more address ranges where the RTT control block may be located. Syntax: <RangeStart [Hex]> <RangeSize>[, <Range1Start [Hex]> <RangeSize>, ...]. Example: 0x10000000 0x1000, 0x20000000 0x1000.',
-      label_svdPath: 'CMSIS-SVD file',
-      hint_svdPath: 'Optional full path to an SVD or XML file for decoding peripheral register fields.',
-      label_gdbPath: 'GDB executable',
-      hint_gdbPath: 'Full path to arm-none-eabi-gdb or gdb-multiarch. Leave empty to use arm-none-eabi-gdb from PATH.',
-      label_toolCallTimeoutMs: 'Tool wait limit (ms)',
-      hint_toolCallTimeoutMs: 'Maximum time one MCP tool call may wait, such as gdb_command waiting for a breakpoint or for execution to continue. Default 60000.',
-      label_startupTimeoutMs: 'Server startup timeout (ms)',
-      hint_startupTimeoutMs: 'Time allowed for the MCP service to make its first connection. The first npx download can be slow; default 180000.',
-      save: 'Save and apply',
-      saving: 'Saving…',
-      discard: 'Discard changes',
-      footerHint: 'Saving restarts the J-Link service and drops the current debug connection; reconnect to the target.',
-      noticeSaved: 'Saved and submitted. DSH is reloading the J-Link service with the new settings; the current debug connection drops.',
-      noticeInvalid: 'Fix the highlighted fields first.',
-      noticeRejected: 'The save was rejected; the settings may have changed elsewhere. Your edits are kept and can be saved again.',
+      label_profileName: 'Project name',
+      hint_profileName: 'Shown in settings and in the per-session picker to tell projects or chips apart.',
       choose: 'Choose',
       choosing: 'Choosing…',
       chooseAria: 'Choose {label}',
@@ -153,33 +172,61 @@ window.__ModuleLoader__.load({
       errRttAddrRequired: 'Choose auto detection or search range, or enter the RTT control block address.',
       errRttRange: 'Enter one or more "start size" ranges separated by commas, for example 0x10000000 0x1000, 0x20000000 0x1000.',
       errRttRangeRequired: 'Choose auto detection or address, or enter at least one search range.',
-      errPortConflict: 'GDB, RTT and SWO ports must differ.',
       errSave: 'Save failed: ',
+      save: 'Save and apply',
+      saving: 'Saving…',
+      discard: 'Discard changes',
+      footerHint: 'Saving reallocates probes and reloads J-Link instances for open sessions; current debug connections drop.',
+      noticeSaved: 'Saved and submitted. The Host is reallocating probes and reloading J-Link instances with the new settings; current debug connections drop.',
+      noticeInvalid: 'Fix the highlighted fields first.',
+      noticeRejected: 'The save was rejected; the settings may have changed elsewhere. Your edits are kept and can be saved again.',
+      projects: 'Project profiles',
+      addProfile: 'Add project',
+      duplicateProfile: 'Duplicate current',
+      removeProfile: 'Delete current',
+      editProfile: 'Edit',
+      profileDefault: 'Default',
+      defaultHint: 'The default profile is only the initial choice for new sessions; every session can still choose its own profile.',
+      profileEmpty: 'No project profiles yet. Click “Add project” to create one.',
+      profileCount: '{count} project profiles',
+      probeScan: 'Refresh probes',
+      probeScanning: 'Scanning…',
+      probesTitle: 'Connected J-Link probes',
+      probesEmpty: 'No J-Link probes detected.',
+      probeBusy: 'in use',
+      probeFree: 'free',
+      probeScanError: 'Probe scan failed: ',
+      profileSerialAuto: 'Auto',
+      pickerTitle: 'J-Link project profile',
+      pickerPlaceholder: 'J-Link off',
+      pickerDisabled: 'Settings are read-only',
+      pickerStatusConnecting: 'connecting',
+      pickerStatusConnected: 'ready',
+      pickerStatusError: 'unavailable',
+      pickerProbe: 'Probe {serial}',
     };
 
-    const FIELDS = {
+    const GLOBAL_FIELDS = {
       jlinkInstallDir: { kind: 'text', pick: 'directory' },
-      jlinkDevice: { kind: 'text' },
-      jlinkInterface: { kind: 'select', options: ['SWD', 'JTAG'] },
-      jlinkSpeed: { kind: 'number', min: 1, max: 100000, step: 1 },
-      jlinkSerial: { kind: 'text' },
+      gdbPath: { kind: 'text', pick: 'file' },
       jlinkGdbPort: { kind: 'number', min: 1, max: 65535, step: 1 },
       jlinkRttPort: { kind: 'number', min: 1, max: 65535, step: 1 },
       jlinkSwoPort: { kind: 'number', min: 1, max: 65535, step: 1 },
-      jlinkRttMode: { kind: 'radio' },
-      jlinkRttAddress: { kind: 'text', placeholder: '0x20000000' },
-      jlinkRttSearchRanges: { kind: 'text', placeholder: '0x10000000 0x1000, 0x20000000 0x1000' },
-      svdPath: { kind: 'text', pick: 'file', accept: '.svd,.xml' },
-      gdbPath: { kind: 'text', pick: 'file' },
       toolCallTimeoutMs: { kind: 'number', min: 1000, max: 3600000, step: 1 },
       startupTimeoutMs: { kind: 'number', min: 1000, max: 3600000, step: 1 },
     };
+    const GLOBAL_KEYS = Object.keys(GLOBAL_FIELDS);
 
-    const GROUPS = [
-      { id: 'probe', titleKey: 'groupProbe', descKey: 'groupProbeDesc', keys: ['jlinkInstallDir', 'jlinkDevice', 'jlinkInterface', 'jlinkSpeed', 'jlinkSerial', 'jlinkGdbPort', 'jlinkRttPort', 'jlinkSwoPort'] },
-      { id: 'target', titleKey: 'groupTarget', descKey: 'groupTargetDesc', keys: ['jlinkRttBlock', 'svdPath'] },
-      { id: 'gdb', titleKey: 'groupGdb', descKey: 'groupGdbDesc', keys: ['gdbPath', 'toolCallTimeoutMs', 'startupTimeoutMs'] },
-    ];
+    const PROFILE_FIELDS = {
+      name: { kind: 'text' },
+      device: { kind: 'text' },
+      interface: { kind: 'select', options: ['SWD', 'JTAG'] },
+      speed: { kind: 'number', min: 1, max: 100000, step: 1 },
+      serial: { kind: 'text' },
+      svdPath: { kind: 'text', pick: 'file', accept: '.svd,.xml' },
+    };
+
+    const RTT_MODES = ['auto', 'address', 'range'];
 
     const CSS = `
 .dsh-jlink-cfg { display: flex; flex-direction: column; gap: 24px; color: var(--dsw-alias-label-primary); }
@@ -212,7 +259,7 @@ window.__ModuleLoader__.load({
 .dsh-jlink-cfg-status { flex: 1 1 220px; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
 .dsh-jlink-cfg-status[data-kind="ok"] { color: var(--dsw-alias-state-success-primary); }
 .dsh-jlink-cfg-status[data-kind="error"] { color: var(--dsw-alias-state-error-primary); }
-.dsh-jlink-cfg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-left: auto; }
+.dsh-jlink-cfg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-left: auto; flex-wrap: wrap; }
 .dsh-jlink-cfg-btn { height: 32px; padding: 0 14px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .dsh-jlink-cfg-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-jlink-cfg-btn-primary { border-color: transparent; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
@@ -220,10 +267,35 @@ window.__ModuleLoader__.load({
 .dsh-jlink-cfg-btn:disabled { opacity: 0.45; cursor: default; }
 .dsh-jlink-cfg-btn:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
 .dsh-jlink-cfg-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.dsh-jlink-cfg-profiles { display: flex; flex-direction: column; gap: 6px; padding: 12px 0 4px; }
+.dsh-jlink-cfg-profile-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); }
+.dsh-jlink-cfg-profile-row[data-active="true"] { border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-cfg-profile-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }
+.dsh-jlink-cfg-profile-name { font-size: 13px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.dsh-jlink-cfg-profile-meta { font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.dsh-jlink-cfg-profile-default { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; white-space: nowrap; }
+.dsh-jlink-cfg-profile-default input { accent-color: var(--dsw-alias-state-business-primary); margin: 0; }
+.dsh-jlink-cfg-toolbar { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 0 12px; }
+.dsh-jlink-cfg-probes { display: flex; flex-direction: column; gap: 6px; padding: 12px 0 4px; }
+.dsh-jlink-cfg-probes-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dsh-jlink-cfg-probe-list { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-jlink-cfg-probe { display: inline-flex; align-items: center; gap: 6px; }
+.dsh-jlink-cfg-probe-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); flex: none; }
+.dsh-jlink-cfg-probe-dot[data-busy="true"] { background: var(--dsw-alias-state-error-primary); }
+.dsh-jlink-cfg-subpanel { margin: 4px 0 14px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); }
+.dsh-jlink-picker { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-jlink-picker-label { font-weight: 500; white-space: nowrap; }
+.dsh-jlink-picker-select { max-width: 190px; height: 28px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
+.dsh-jlink-picker-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-jlink-picker-status { white-space: nowrap; font-size: 11px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+.dsh-jlink-picker-status[data-kind="ok"] { color: var(--dsw-alias-state-success-primary); }
+.dsh-jlink-picker-status[data-kind="error"] { color: var(--dsw-alias-state-error-primary); }
 @media (max-width: 560px) { .dsh-jlink-cfg-grid { grid-template-columns: minmax(0, 1fr); } }
 `;
 
-    const RTT_MODES = ['auto', 'address', 'range'];
+    function newProfileId() {
+      return 'profile-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    }
 
     function normalizeRttMode(mode, address) {
       const raw = String(mode ?? '').trim().toLowerCase();
@@ -248,17 +320,77 @@ window.__ModuleLoader__.load({
       return ranges.join(', ');
     }
 
+    function parseJson(text, fallback) {
+      try {
+        const value = JSON.parse(String(text ?? ''));
+        return value === null || value === undefined ? fallback : value;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function profilesFromValue(value) {
+      const legacyAddress = String(value && value.jlinkRttAddress ? value.jlinkRttAddress : '').trim();
+      const legacy = {
+        jlinkDevice: String(value && value.jlinkDevice ? value.jlinkDevice : '').trim() || 'XMC4700-1536',
+        jlinkInterface: String(value && value.jlinkInterface ? value.jlinkInterface : 'SWD') === 'JTAG' ? 'JTAG' : 'SWD',
+        jlinkSpeed: Number(value && value.jlinkSpeed) || 4000,
+        jlinkSerial: String(value && value.jlinkSerial ? value.jlinkSerial : '').trim(),
+        jlinkRttMode: normalizeRttMode(value && value.jlinkRttMode, legacyAddress),
+        jlinkRttAddress: legacyAddress,
+        jlinkRttSearchRanges: String(value && value.jlinkRttSearchRanges ? value.jlinkRttSearchRanges : '').trim(),
+        svdPath: String(value && value.svdPath ? value.svdPath : '').trim(),
+      };
+      const parsed = parseJson(value && value.jlinkProfiles ? value.jlinkProfiles : '', null);
+      let list = Array.isArray(parsed) ? parsed : [];
+      if (list.length === 0) {
+        list = [{
+          id: 'default',
+          name: legacy.jlinkDevice,
+          device: legacy.jlinkDevice,
+          interface: legacy.jlinkInterface,
+          speed: legacy.jlinkSpeed,
+          serial: legacy.jlinkSerial,
+          rttMode: legacy.jlinkRttMode,
+          rttAddress: legacy.jlinkRttAddress,
+          rttSearchRanges: legacy.jlinkRttSearchRanges,
+          svdPath: legacy.svdPath,
+        }];
+      }
+      return list.map((raw, index) => {
+        const item = raw && typeof raw === 'object' ? raw : {};
+        const device = String(item.device ?? '').trim();
+        const rttAddress = String(item.rttAddress ?? '').trim();
+        return {
+          id: String(item.id ?? '').trim() || `profile-${index + 1}`,
+          name: String(item.name ?? '').trim() || device || `Project ${index + 1}`,
+          device,
+          interface: String(item.interface ?? '').toUpperCase() === 'JTAG' ? 'JTAG' : 'SWD',
+          speed: String(Number(item.speed) > 0 ? Number(item.speed) : 4000),
+          serial: String(item.serial ?? '').trim(),
+          rttMode: normalizeRttMode(item.rttMode, rttAddress),
+          rttAddress,
+          rttSearchRanges: String(item.rttSearchRanges ?? '').trim(),
+          svdPath: String(item.svdPath ?? '').trim(),
+        };
+      });
+    }
+
+    function defaultProfileIdFromValue(value, profiles) {
+      const stored = String(value && value.jlinkDefaultProfileId ? value.jlinkDefaultProfileId : '').trim();
+      return profiles.some((profile) => profile.id === stored) ? stored : (profiles[0] ? profiles[0].id : '');
+    }
+
     function draftFrom(value) {
       const draft = {};
-      for (const key of Object.keys(FIELDS)) {
+      for (const key of GLOBAL_KEYS) {
         const raw = value ? value[key] : undefined;
         draft[key] = raw === undefined || raw === null ? '' : String(raw);
       }
-      draft.jlinkRttMode = normalizeRttMode(draft.jlinkRttMode, draft.jlinkRttAddress);
       return draft;
     }
 
-    function validateDraft(draft) {
+    function validateGlobal(draft) {
       const errors = {};
       const text = (key) => String(draft[key] ?? '').trim();
       const int = (key) => {
@@ -266,30 +398,9 @@ window.__ModuleLoader__.load({
         return /^-?\d+$/.test(raw) ? Number(raw) : Number.NaN;
       };
       if (text('jlinkInstallDir') === '') errors.jlinkInstallDir = 'errRequired';
-      if (text('jlinkDevice') === '') errors.jlinkDevice = 'errRequired';
-      if (text('jlinkInterface') !== 'SWD' && text('jlinkInterface') !== 'JTAG') errors.jlinkInterface = 'errInterface';
-      const speed = int('jlinkSpeed');
-      if (!Number.isInteger(speed) || speed < 1 || speed > 100000) errors.jlinkSpeed = 'errSpeed';
-      const ports = {};
       for (const key of ['jlinkGdbPort', 'jlinkRttPort', 'jlinkSwoPort']) {
         const port = int(key);
         if (!Number.isInteger(port) || port < 1 || port > 65535) errors[key] = 'errPort';
-        else ports[key] = port;
-      }
-      const portValues = Object.values(ports);
-      if (new Set(portValues).size !== portValues.length) {
-        for (const key of Object.keys(ports)) errors[key] = 'errPortConflict';
-      }
-      const rttMode = normalizeRttMode(draft.jlinkRttMode, draft.jlinkRttAddress);
-      if (rttMode === 'address') {
-        const rttAddress = text('jlinkRttAddress');
-        const address = Number(rttAddress);
-        if (rttAddress === '') errors.jlinkRttAddress = 'errRttAddrRequired';
-        else if (!/^(0[xX][0-9a-fA-F]+|\d+)$/.test(rttAddress) || !Number.isSafeInteger(address) || address < 0) errors.jlinkRttAddress = 'errRttAddr';
-      } else if (rttMode === 'range') {
-        const ranges = text('jlinkRttSearchRanges');
-        if (ranges === '') errors.jlinkRttSearchRanges = 'errRttRangeRequired';
-        else if (normalizeRttSearchRanges(ranges) === '') errors.jlinkRttSearchRanges = 'errRttRange';
       }
       for (const key of ['toolCallTimeoutMs', 'startupTimeoutMs']) {
         const timeout = int(key);
@@ -298,26 +409,96 @@ window.__ModuleLoader__.load({
       return errors;
     }
 
-    function buildOps(draft) {
+    function validateProfile(profile) {
+      const errors = {};
+      const text = (key) => String(profile[key] ?? '').trim();
+      if (text('name') === '') errors.name = 'errRequired';
+      if (text('device') === '') errors.device = 'errRequired';
+      if (profile.interface !== 'SWD' && profile.interface !== 'JTAG') errors.interface = 'errInterface';
+      const speed = Number(String(profile.speed ?? '').trim());
+      if (!Number.isInteger(speed) || speed < 1 || speed > 100000) errors.speed = 'errSpeed';
+      const mode = normalizeRttMode(profile.rttMode, profile.rttAddress);
+      if (mode === 'address') {
+        const address = text('rttAddress');
+        const parsed = Number(address);
+        if (address === '') errors.rttAddress = 'errRttAddrRequired';
+        else if (!/^(0[xX][0-9a-fA-F]+|\d+)$/.test(address) || !Number.isSafeInteger(parsed) || parsed < 0) errors.rttAddress = 'errRttAddr';
+      } else if (mode === 'range') {
+        const ranges = text('rttSearchRanges');
+        if (ranges === '') errors.rttSearchRanges = 'errRttRangeRequired';
+        else if (normalizeRttSearchRanges(ranges) === '') errors.rttSearchRanges = 'errRttRange';
+      }
+      return errors;
+    }
+
+    function validateProfiles(profiles) {
+      const byId = {};
+      for (const profile of profiles) {
+        const errors = validateProfile(profile);
+        if (Object.keys(errors).length > 0) byId[profile.id] = errors;
+      }
+      return byId;
+    }
+
+    function cleanProfiles(profiles) {
+      return profiles.map((profile) => {
+        const mode = normalizeRttMode(profile.rttMode, profile.rttAddress);
+        const ranges = normalizeRttSearchRanges(profile.rttSearchRanges);
+        return {
+          id: profile.id,
+          name: String(profile.name ?? '').trim(),
+          device: String(profile.device ?? '').trim(),
+          interface: profile.interface === 'JTAG' ? 'JTAG' : 'SWD',
+          speed: Number(String(profile.speed ?? '').trim()),
+          serial: String(profile.serial ?? '').trim(),
+          rttMode: mode,
+          rttAddress: String(profile.rttAddress ?? '').trim(),
+          rttSearchRanges: ranges || String(profile.rttSearchRanges ?? '').trim(),
+          svdPath: String(profile.svdPath ?? '').trim(),
+        };
+      });
+    }
+
+    function buildOps(draft, profiles, defaultProfileId) {
       const text = (key) => String(draft[key] ?? '').trim();
       const num = (key) => Number(String(draft[key] ?? '').trim());
       return [
         { op: 'set', path: ['jlinkInstallDir'], value: text('jlinkInstallDir') },
-        { op: 'set', path: ['jlinkDevice'], value: text('jlinkDevice') },
-        { op: 'set', path: ['jlinkInterface'], value: text('jlinkInterface') },
-        { op: 'set', path: ['jlinkSpeed'], value: num('jlinkSpeed') },
-        { op: 'set', path: ['jlinkSerial'], value: text('jlinkSerial') },
+        { op: 'set', path: ['gdbPath'], value: text('gdbPath') },
         { op: 'set', path: ['jlinkGdbPort'], value: num('jlinkGdbPort') },
         { op: 'set', path: ['jlinkRttPort'], value: num('jlinkRttPort') },
         { op: 'set', path: ['jlinkSwoPort'], value: num('jlinkSwoPort') },
-        { op: 'set', path: ['jlinkRttMode'], value: normalizeRttMode(draft.jlinkRttMode, draft.jlinkRttAddress) },
-        { op: 'set', path: ['jlinkRttAddress'], value: text('jlinkRttAddress') },
-        { op: 'set', path: ['jlinkRttSearchRanges'], value: normalizeRttSearchRanges(text('jlinkRttSearchRanges')) || text('jlinkRttSearchRanges') },
-        { op: 'set', path: ['svdPath'], value: text('svdPath') },
-        { op: 'set', path: ['gdbPath'], value: text('gdbPath') },
         { op: 'set', path: ['toolCallTimeoutMs'], value: num('toolCallTimeoutMs') },
         { op: 'set', path: ['startupTimeoutMs'], value: num('startupTimeoutMs') },
+        { op: 'set', path: ['jlinkProfiles'], value: JSON.stringify(cleanProfiles(profiles)) },
+        { op: 'set', path: ['jlinkDefaultProfileId'], value: defaultProfileId },
       ];
+    }
+
+    function rttModeFromProfile(profile) {
+      return normalizeRttMode(profile && profile.rttMode, profile && profile.rttAddress);
+    }
+
+    function sessionSelectionsFromValue(value) {
+      const map = parseJson(value && value.jlinkSessionProfiles ? value.jlinkSessionProfiles : '{}', {});
+      return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    }
+
+    function workspaceSelectionsFromValue(value) {
+      const map = parseJson(value && value.jlinkWorkspaceProfiles ? value.jlinkWorkspaceProfiles : '{}', {});
+      return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    }
+
+    function runtimeFromValue(value) {
+      const raw = parseJson(value && value.jlinkRuntimeJson ? value.jlinkRuntimeJson : '{}', {});
+      const volumes = raw && typeof raw === 'object' ? (raw.volumes || raw) : {};
+      return {
+        probes: Array.isArray(raw && raw.probes) ? raw.probes : (Array.isArray(volumes.probes) ? volumes.probes : []),
+        leases: volumes.leases && typeof volumes.leases === 'object' ? volumes.leases : {},
+        sessions: volumes.sessions && typeof volumes.sessions === 'object' ? volumes.sessions : {},
+        scanError: raw && raw.scanError ? String(raw.scanError) : '',
+        scannedAt: raw && raw.scannedAt ? Number(raw.scannedAt) : 0,
+      };
     }
 
     function ConfigPanel(props) {
@@ -327,26 +508,33 @@ window.__ModuleLoader__.load({
       const getSnapshot = React.useCallback(() => form.getSnapshot(), [form]);
       const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
       const [draft, setDraft] = React.useState(null);
+      const [profiles, setProfiles] = React.useState([]);
+      const [defaultProfileId, setDefaultProfileId] = React.useState('');
+      const [editingId, setEditingId] = React.useState('');
       const [dirty, setDirty] = React.useState(false);
       const [saving, setSaving] = React.useState(false);
       const [errors, setErrors] = React.useState({});
+      const [profileErrors, setProfileErrors] = React.useState({});
       const [notice, setNotice] = React.useState(null);
       const [picking, setPicking] = React.useState(null);
+      const [scanning, setScanning] = React.useState(false);
       const lastRevision = React.useRef(undefined);
       const fileInputRef = React.useRef(null);
-      const pendingFileField = React.useRef(null);
+      const pendingFileTarget = React.useRef(null);
 
       const revision = snapshot ? snapshot.revision : undefined;
       const status = snapshot ? snapshot.status : 'loading';
       React.useEffect(() => {
         if (status === 'ready' && snapshot && snapshot.value) {
-          // A revision change from elsewhere must not discard edits the user
-          // has not saved yet; a clean form (or a confirmed save, which clears
-          // `dirty` first) follows the latest accepted snapshot.
           if (!dirty || lastRevision.current === undefined) {
+            const nextProfiles = profilesFromValue(snapshot.value);
             setDraft(draftFrom(snapshot.value));
+            setProfiles(nextProfiles);
+            setDefaultProfileId(defaultProfileIdFromValue(snapshot.value, nextProfiles));
+            setEditingId((current) => nextProfiles.some((profile) => profile.id === current) ? current : (nextProfiles[0] ? nextProfiles[0].id : ''));
             setDirty(false);
             setErrors({});
+            setProfileErrors({});
           }
           lastRevision.current = snapshot.revision;
         }
@@ -354,49 +542,138 @@ window.__ModuleLoader__.load({
 
       if (props.view === 'summary') {
         const v = snapshot && snapshot.value ? snapshot.value : {};
+        const list = profilesFromValue(v);
+        const defaultId = defaultProfileIdFromValue(v, list);
+        const p = list.find((item) => item.id === defaultId) || list[0] || { interface: 'SWD', speed: 4000, device: '' };
         return h('span', null, t('summary', {
-          iface: v.jlinkInterface || 'SWD',
-          speed: v.jlinkSpeed === undefined ? 4000 : v.jlinkSpeed,
-          device: v.jlinkDevice || '',
+          iface: p.interface || 'SWD',
+          speed: p.speed === undefined || p.speed === '' ? 4000 : p.speed,
+          device: p.device || '',
         }));
       }
 
       if (!form) return h('p', { className: 'dsh-jlink-cfg-note' }, t('unavailable'));
 
       const disabled = saving || picking !== null || !snapshot || snapshot.writable === false;
-      const PORT_KEYS = ['jlinkGdbPort', 'jlinkRttPort', 'jlinkSwoPort'];
-      const applyFieldValue = (key, value) => {
+      const runtime = runtimeFromValue(snapshot && snapshot.value);
+      const editing = profiles.find((profile) => profile.id === editingId) || profiles[0] || null;
+
+      const applyGlobalValue = (key, value) => {
         setDraft((prev) => ({ ...prev, [key]: value }));
         setDirty(true);
         setNotice(null);
         setErrors((prev) => {
-          const clear = PORT_KEYS.includes(key) ? PORT_KEYS
-            : key === 'jlinkRttMode' ? ['jlinkRttMode', 'jlinkRttAddress', 'jlinkRttSearchRanges']
-            : [key];
-          let changed = false;
+          if (prev[key] === undefined) return prev;
           const next = { ...prev };
-          for (const target of clear) {
-            if (next[target] !== undefined) {
-              delete next[target];
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
+          delete next[key];
+          return next;
         });
       };
-      const setField = (key) => (event) => { applyFieldValue(key, event.target.value); };
 
-      const onChoose = async (key) => {
-        const field = FIELDS[key];
-        if (!field || !field.pick || saving || picking !== null) return;
+      const updateProfile = (id, patch) => {
+        setProfiles((prev) => prev.map((profile) => profile.id === id ? { ...profile, ...patch } : profile));
+        setDirty(true);
         setNotice(null);
-        if (field.pick === 'file') {
+        setProfileErrors((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev, [id]: { ...prev[id] } };
+          for (const key of Object.keys(patch)) {
+            if (key === 'rttMode') {
+              delete next[id].rttAddress;
+              delete next[id].rttSearchRanges;
+            } else {
+              const errorKey = key === 'name' ? 'name' : key === 'device' ? 'device' : key === 'interface' ? 'interface' : key === 'speed' ? 'speed' : key;
+              delete next[id][errorKey];
+            }
+          }
+          if (Object.keys(next[id]).length === 0) delete next[id];
+          return next;
+        });
+      };
+
+      const addProfile = () => {
+        const source = editing || profiles[0] || { device: 'XMC4700-1536', interface: 'SWD', speed: 4000, serial: '', rttMode: 'auto', rttAddress: '', rttSearchRanges: '', svdPath: '' };
+        const id = newProfileId();
+        const created = {
+          id,
+          name: (source.name ? source.name + ' 副本' : 'New project'),
+          device: source.device || 'XMC4700-1536',
+          interface: source.interface || 'SWD',
+          speed: String(source.speed || 4000),
+          serial: source.serial || '',
+          rttMode: normalizeRttMode(source.rttMode, source.rttAddress),
+          rttAddress: source.rttAddress || '',
+          rttSearchRanges: source.rttSearchRanges || '',
+          svdPath: source.svdPath || '',
+        };
+        setProfiles((prev) => [...prev, created]);
+        setEditingId(id);
+        setDirty(true);
+        setNotice(null);
+      };
+
+      const duplicateProfile = () => {
+        if (!editing) return;
+        const id = newProfileId();
+        setProfiles((prev) => [...prev, { ...editing, id, name: editing.name + ' 副本' }]);
+        setEditingId(id);
+        setDirty(true);
+        setNotice(null);
+      };
+
+      const removeProfile = () => {
+        if (!editing || profiles.length <= 1) return;
+        const remaining = profiles.filter((profile) => profile.id !== editing.id);
+        setProfiles(remaining);
+        setProfileErrors((prev) => {
+          if (!prev[editing.id]) return prev;
+          const next = { ...prev };
+          delete next[editing.id];
+          return next;
+        });
+        if (defaultProfileId === editing.id) setDefaultProfileId(remaining[0].id);
+        setEditingId(remaining[0].id);
+        setDirty(true);
+        setNotice(null);
+      };
+
+      const onDiscard = () => {
+        if (!snapshot || !snapshot.value || picking !== null) return;
+        const nextProfiles = profilesFromValue(snapshot.value);
+        setDraft(draftFrom(snapshot.value));
+        setProfiles(nextProfiles);
+        setDefaultProfileId(defaultProfileIdFromValue(snapshot.value, nextProfiles));
+        setEditingId((current) => nextProfiles.some((profile) => profile.id === current) ? current : (nextProfiles[0] ? nextProfiles[0].id : ''));
+        setDirty(false);
+        setErrors({});
+        setProfileErrors({});
+        setNotice(null);
+        pendingFileTarget.current = null;
+      };
+
+      const onChoose = async (target) => {
+        if (saving || picking !== null) return;
+        setNotice(null);
+        if (target.kind === 'global' && GLOBAL_FIELDS[target.key] && GLOBAL_FIELDS[target.key].pick === 'file') {
           const input = fileInputRef.current;
           if (!input) {
             setNotice({ kind: 'error', key: 'errPickFileUnavailable' });
             return;
           }
-          pendingFileField.current = key;
+          pendingFileTarget.current = target;
+          input.accept = GLOBAL_FIELDS[target.key].accept || '';
+          input.click();
+          return;
+        }
+        if (target.kind === 'profile') {
+          const field = PROFILE_FIELDS[target.key];
+          if (!field || field.pick !== 'file') return;
+          const input = fileInputRef.current;
+          if (!input) {
+            setNotice({ kind: 'error', key: 'errPickFileUnavailable' });
+            return;
+          }
+          pendingFileTarget.current = target;
           input.accept = field.accept || '';
           input.click();
           return;
@@ -409,13 +686,13 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'error', key: 'errPickUnavailable' });
           return;
         }
-        setPicking(key);
+        setPicking(target.key);
         try {
           const path = await pick();
           if (path === undefined) {
             setNotice({ kind: 'error', key: 'errPickUnavailable' });
           } else if (typeof path === 'string' && path.trim() !== '') {
-            applyFieldValue(key, path);
+            applyGlobalValue(target.key, path);
           }
         } catch (error) {
           setNotice({ kind: 'error', text: t('errPickFailed') + (error && error.message ? error.message : String(error)) });
@@ -427,9 +704,9 @@ window.__ModuleLoader__.load({
       const onFilePicked = (event) => {
         const input = event.target;
         const file = input.files && input.files[0];
-        const key = pendingFileField.current;
-        pendingFileField.current = null;
-        if (!file || !key) {
+        const target = pendingFileTarget.current;
+        pendingFileTarget.current = null;
+        if (!file || !target) {
           input.value = '';
           return;
         }
@@ -451,27 +728,25 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'error', key: 'errPickFileUnavailable' });
           return;
         }
-        applyFieldValue(key, path);
-      };
-
-      const onDiscard = () => {
-        if (!snapshot || !snapshot.value || picking !== null) return;
-        setDraft(draftFrom(snapshot.value));
-        setDirty(false);
-        setErrors({});
-        setNotice(null);
-        pendingFileField.current = null;
+        if (target.kind === 'global') applyGlobalValue(target.key, path);
+        else updateProfile(target.id, { [target.key]: path });
       };
 
       const onSave = async () => {
         if (!draft || saving || picking !== null) return;
-        const found = validateDraft(draft);
-        setErrors(found);
-        if (Object.keys(found).length > 0) {
+        const globalErrors = validateGlobal(draft);
+        const nextProfileErrors = validateProfiles(profiles);
+        setErrors(globalErrors);
+        setProfileErrors(nextProfileErrors);
+        if (Object.keys(globalErrors).length > 0 || Object.keys(nextProfileErrors).length > 0) {
           setNotice({ kind: 'error', key: 'noticeInvalid' });
-          const first = Object.keys(found)[0];
-          if (first && typeof document !== 'undefined') {
-            const element = document.getElementById('dsh-jlink-cfg-' + first);
+          const firstGlobal = Object.keys(globalErrors)[0];
+          if (!firstGlobal && Object.keys(nextProfileErrors).length > 0) {
+            const firstProfileId = Object.keys(nextProfileErrors)[0];
+            setEditingId(firstProfileId);
+          }
+          if (firstGlobal && typeof document !== 'undefined') {
+            const element = document.getElementById('dsh-jlink-cfg-' + firstGlobal);
             if (element) {
               element.focus();
               if (typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'nearest' });
@@ -482,7 +757,7 @@ window.__ModuleLoader__.load({
         setSaving(true);
         setNotice(null);
         try {
-          const accepted = await form.mutate(buildOps(draft), snapshot.revision);
+          const accepted = await form.mutate(buildOps(draft, profiles, defaultProfileId), snapshot.revision);
           if (accepted) {
             setDirty(false);
             setNotice({ kind: 'ok', key: 'noticeSaved' });
@@ -496,75 +771,91 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const renderRttBlock = () => {
-        const mode = normalizeRttMode(draft ? draft.jlinkRttMode : 'auto', draft ? draft.jlinkRttAddress : '');
-        const errorKey = mode === 'address' ? 'jlinkRttAddress' : mode === 'range' ? 'jlinkRttSearchRanges' : '';
-        const activeError = errorKey && errors[errorKey] ? errorKey : '';
-        const labelId = 'dsh-jlink-cfg-rtt-label';
-        const hintId = 'dsh-jlink-cfg-rtt-hint';
-        const errorId = 'dsh-jlink-cfg-rtt-error';
-        const radios = RTT_MODES.map((option) => h('label', { key: option, className: 'dsh-jlink-cfg-mode' }, [
-          h('input', {
-            key: 'radio',
-            type: 'radio',
-            name: 'dsh-jlink-rtt-mode',
-            value: option,
-            checked: mode === option,
-            disabled,
-            onChange: setField('jlinkRttMode'),
-          }),
-          h('span', { key: 'text' }, t('rttMode' + option.charAt(0).toUpperCase() + option.slice(1))),
-        ]));
-        let input = null;
-        if (mode === 'address' || mode === 'range') {
-          const fieldKey = mode === 'address' ? 'jlinkRttAddress' : 'jlinkRttSearchRanges';
-          const field = FIELDS[fieldKey];
-          input = h('input', {
-            key: 'input',
-            id: 'dsh-jlink-cfg-' + fieldKey,
-            name: fieldKey,
-            type: 'text',
-            value: draft ? draft[fieldKey] : '',
-            disabled,
-            placeholder: field.placeholder || '',
-            autoComplete: 'off',
-            spellCheck: false,
-            'aria-label': t('label_' + fieldKey),
-            'aria-invalid': activeError === fieldKey ? 'true' : undefined,
-            'aria-describedby': activeError === fieldKey ? hintId + ' ' + errorId : hintId,
-            'aria-errormessage': activeError === fieldKey ? errorId : undefined,
-            className: 'dsh-jlink-cfg-input',
-            onChange: setField(fieldKey),
-          });
+      const scanProbes = async () => {
+        if (!snapshot || scanning) return;
+        setScanning(true);
+        setNotice(null);
+        try {
+          const nonce = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6);
+          let accepted = await form.mutate([{ op: 'set', path: ['jlinkProbeScanNonce'], value: nonce }], snapshot.revision);
+          if (!accepted) {
+            const latest = form.getSnapshot();
+            if (latest && latest.status === 'ready') {
+              accepted = await form.mutate([{ op: 'set', path: ['jlinkProbeScanNonce'], value: String(Date.now()) }], latest.revision);
+            }
+          }
+        } catch (error) {
+          setNotice({ kind: 'error', text: t('errSave') + (error && error.message ? error.message : String(error)) });
+        } finally {
+          setScanning(false);
         }
-        return h('div', { key: 'jlinkRttBlock', className: 'dsh-jlink-cfg-field dsh-jlink-cfg-rtt' }, [
-          h('span', { key: 'label', id: labelId, className: 'dsh-jlink-cfg-label' }, t('label_rttControlBlock')),
-          h('div', { key: 'modes', className: 'dsh-jlink-cfg-modes', role: 'radiogroup', 'aria-labelledby': labelId }, radios),
-          input,
-          h('p', { key: 'hint', id: hintId, className: 'dsh-jlink-cfg-hint' }, t('hint_jlinkRttMode_' + mode)),
-          activeError ? h('p', { key: 'error', id: errorId, className: 'dsh-jlink-cfg-error', role: 'alert' }, t(errors[activeError])) : null,
-        ]);
       };
 
-      const renderField = (key) => {
-        if (key === 'jlinkRttBlock') return renderRttBlock();
-        const field = FIELDS[key];
+      const renderGlobalField = (key) => {
+        const field = GLOBAL_FIELDS[key];
         const id = 'dsh-jlink-cfg-' + key;
         const hintId = id + '-hint';
         const errorId = id + '-error';
         const value = draft ? draft[key] : '';
-        const invalid = errors[key] ? 'true' : undefined;
         const common = {
-          key: 'control',
           id,
           name: key,
           value,
           disabled,
-          'aria-invalid': invalid,
+          'aria-invalid': errors[key] ? 'true' : undefined,
           'aria-describedby': errors[key] ? hintId + ' ' + errorId : hintId,
           'aria-errormessage': errors[key] ? errorId : undefined,
           className: 'dsh-jlink-cfg-input',
-          onChange: setField(key),
+          onChange: (event) => applyGlobalValue(key, event.target.value),
+        };
+        const control = h('input', {
+          ...common,
+          type: field.kind === 'number' ? 'number' : 'text',
+          inputMode: field.kind === 'number' ? 'numeric' : undefined,
+          min: field.min,
+          max: field.max,
+          step: field.step,
+          autoComplete: 'off',
+          spellCheck: false,
+        });
+        const controlNode = field.pick
+          ? h('div', { className: 'dsh-jlink-cfg-path' }, [
+            control,
+            h('button', {
+              key: 'pick',
+              type: 'button',
+              className: 'dsh-jlink-cfg-btn dsh-jlink-cfg-pick',
+              disabled,
+              'aria-label': t('chooseAria', { label: t('label_' + key) }),
+              onClick: () => { void onChoose({ kind: 'global', key }); },
+            }, picking === key ? t('choosing') : t('choose')),
+          ])
+          : control;
+        return h('div', { key, className: 'dsh-jlink-cfg-field' }, [
+          h('label', { key: 'label', htmlFor: id, className: 'dsh-jlink-cfg-label' }, t('label_' + key)),
+          controlNode,
+          h('p', { key: 'hint', id: hintId, className: 'dsh-jlink-cfg-hint' }, t('hint_' + key)),
+          errors[key] ? h('p', { key: 'error', id: errorId, className: 'dsh-jlink-cfg-error', role: 'alert' }, t(errors[key])) : null,
+        ]);
+      };
+
+      const renderProfileInput = (profile, key, placeholder) => {
+        const field = PROFILE_FIELDS[key] || { kind: 'text' };
+        const fieldErrors = profileErrors[profile.id] || {};
+        const id = `dsh-jlink-profile-${profile.id}-${key}`;
+        const hintId = id + '-hint';
+        const errorId = id + '-error';
+        const invalid = fieldErrors[key] ? 'true' : undefined;
+        const common = {
+          id,
+          name: key,
+          value: String(profile[key] ?? ''),
+          disabled,
+          'aria-invalid': invalid,
+          'aria-describedby': invalid ? hintId + ' ' + errorId : hintId,
+          'aria-errormessage': invalid ? errorId : undefined,
+          className: 'dsh-jlink-cfg-input',
+          onChange: (event) => updateProfile(profile.id, { [key]: event.target.value }),
         };
         let control;
         if (field.kind === 'select') {
@@ -577,29 +868,87 @@ window.__ModuleLoader__.load({
             min: field.min,
             max: field.max,
             step: field.step,
-            placeholder: field.placeholder || '',
+            placeholder: placeholder || '',
             autoComplete: 'off',
             spellCheck: false,
           });
         }
         const controlNode = field.pick
-          ? h('div', { key: 'control-row', className: 'dsh-jlink-cfg-path' }, [
+          ? h('div', { className: 'dsh-jlink-cfg-path' }, [
             control,
             h('button', {
               key: 'pick',
               type: 'button',
               className: 'dsh-jlink-cfg-btn dsh-jlink-cfg-pick',
-              disabled: disabled || (picking !== null && picking !== key),
+              disabled,
               'aria-label': t('chooseAria', { label: t('label_' + key) }),
-              onClick: () => { void onChoose(key); },
-            }, picking === key ? t('choosing') : t('choose')),
+              onClick: () => { void onChoose({ kind: 'profile', id: profile.id, key }); },
+            }, t('choose')),
           ])
           : control;
+        const dictKey = key === 'device' ? 'jlinkDevice'
+          : key === 'interface' ? 'jlinkInterface'
+          : key === 'speed' ? 'jlinkSpeed'
+          : key === 'serial' ? 'jlinkSerial'
+          : key;
+        const labelKey = key === 'name' ? 'label_profileName' : 'label_' + dictKey;
+        const hintKey = key === 'name' ? 'hint_profileName' : 'hint_' + dictKey;
         return h('div', { key, className: 'dsh-jlink-cfg-field' }, [
-          h('label', { key: 'label', htmlFor: id, className: 'dsh-jlink-cfg-label' }, t('label_' + key)),
+          h('label', { key: 'label', htmlFor: id, className: 'dsh-jlink-cfg-label' }, t(labelKey)),
           controlNode,
-          h('p', { key: 'hint', id: hintId, className: 'dsh-jlink-cfg-hint' }, t('hint_' + key)),
-          errors[key] ? h('p', { key: 'error', id: errorId, className: 'dsh-jlink-cfg-error', role: 'alert' }, t(errors[key])) : null,
+          h('p', { key: 'hint', id: hintId, className: 'dsh-jlink-cfg-hint' }, t(hintKey)),
+          fieldErrors[key] ? h('p', { key: 'error', id: errorId, className: 'dsh-jlink-cfg-error', role: 'alert' }, t(fieldErrors[key])) : null,
+        ]);
+      };
+
+      const renderRttBlock = (profile) => {
+        const mode = rttModeFromProfile(profile);
+        const fieldErrors = profileErrors[profile.id] || {};
+        const errorKey = mode === 'address' ? 'rttAddress' : mode === 'range' ? 'rttSearchRanges' : '';
+        const activeError = errorKey && fieldErrors[errorKey] ? errorKey : '';
+        const labelId = `dsh-jlink-profile-${profile.id}-rtt-label`;
+        const hintId = `dsh-jlink-profile-${profile.id}-rtt-hint`;
+        const errorId = `dsh-jlink-profile-${profile.id}-rtt-error`;
+        const radios = RTT_MODES.map((option) => h('label', { key: option, className: 'dsh-jlink-cfg-mode' }, [
+          h('input', {
+            key: 'radio',
+            type: 'radio',
+            name: `dsh-jlink-rtt-mode-${profile.id}`,
+            value: option,
+            checked: mode === option,
+            disabled,
+            onChange: () => updateProfile(profile.id, { rttMode: option }),
+          }),
+          h('span', { key: 'text' }, t('rttMode' + option.charAt(0).toUpperCase() + option.slice(1))),
+        ]));
+        let input = null;
+        if (mode === 'address' || mode === 'range') {
+          const fieldKey = mode === 'address' ? 'rttAddress' : 'rttSearchRanges';
+          const id = `dsh-jlink-profile-${profile.id}-${fieldKey}`;
+          input = h('input', {
+            key: 'input',
+            id,
+            name: fieldKey,
+            type: 'text',
+            value: String(profile[fieldKey] ?? ''),
+            disabled,
+            placeholder: fieldKey === 'rttAddress' ? '0x20000000' : '0x10000000 0x1000, 0x20000000 0x1000',
+            autoComplete: 'off',
+            spellCheck: false,
+            'aria-label': t(fieldKey === 'rttAddress' ? 'label_jlinkRttAddress' : 'label_jlinkRttSearchRanges'),
+            'aria-invalid': activeError === fieldKey ? 'true' : undefined,
+            'aria-describedby': activeError === fieldKey ? hintId + ' ' + errorId : hintId,
+            'aria-errormessage': activeError === fieldKey ? errorId : undefined,
+            className: 'dsh-jlink-cfg-input',
+            onChange: (event) => updateProfile(profile.id, { [fieldKey]: event.target.value }),
+          });
+        }
+        return h('div', { key: 'rtt', className: 'dsh-jlink-cfg-field dsh-jlink-cfg-rtt' }, [
+          h('span', { key: 'label', id: labelId, className: 'dsh-jlink-cfg-label' }, t('label_rttControlBlock')),
+          h('div', { key: 'modes', className: 'dsh-jlink-cfg-modes', role: 'radiogroup', 'aria-labelledby': labelId }, radios),
+          input,
+          h('p', { key: 'hint', id: hintId, className: 'dsh-jlink-cfg-hint' }, t('hint_jlinkRttMode_' + mode)),
+          activeError ? h('p', { key: 'error', id: errorId, className: 'dsh-jlink-cfg-error', role: 'alert' }, t(fieldErrors[activeError])) : null,
         ]);
       };
 
@@ -610,13 +959,92 @@ window.__ModuleLoader__.load({
         body = h('p', { className: 'dsh-jlink-cfg-note' }, t('loading'));
       } else {
         const message = notice ? (notice.text || t(notice.key)) : (!snapshot.writable ? t('readOnly') : t('footerHint'));
+        const profileRows = profiles.map((profile) => {
+          const isEditing = editing && profile.id === editing.id;
+          const isDefault = profile.id === defaultProfileId;
+          const probeNote = profile.serial ? profile.serial : t('profileSerialAuto');
+          return h('div', { key: profile.id, className: 'dsh-jlink-cfg-profile-row', 'data-active': isEditing ? 'true' : 'false' }, [
+            h('button', {
+              key: 'main',
+              type: 'button',
+              className: 'dsh-jlink-cfg-profile-main',
+              onClick: () => setEditingId(profile.id),
+            }, [
+              h('span', { key: 'name', className: 'dsh-jlink-cfg-profile-name' }, profile.name || profile.device || profile.id),
+              h('span', { key: 'meta', className: 'dsh-jlink-cfg-profile-meta' }, `${profile.device || t('label_jlinkDevice')} · ${profile.interface} · ${profile.speed} kHz · ${t('label_jlinkSerial')}: ${probeNote}`),
+            ]),
+            h('label', { key: 'default', className: 'dsh-jlink-cfg-profile-default' }, [
+              h('input', {
+                key: 'radio',
+                type: 'radio',
+                name: 'dsh-jlink-default-profile',
+                checked: isDefault,
+                disabled,
+                onChange: () => { setDefaultProfileId(profile.id); setDirty(true); setNotice(null); },
+              }),
+              h('span', { key: 'text' }, t('profileDefault')),
+            ]),
+          ]);
+        });
+        const probeNodes = runtime.probes.length > 0
+          ? runtime.probes.map((probe) => {
+            const busy = runtime.leases && runtime.leases[probe.serial];
+            return h('span', { key: probe.serial, className: 'dsh-jlink-cfg-probe' }, [
+              h('span', { key: 'dot', className: 'dsh-jlink-cfg-probe-dot', 'data-busy': busy ? 'true' : 'false' }),
+              h('span', { key: 'text' }, `${probe.serial}${probe.product ? ' · ' + probe.product : ''}${busy ? ' · ' + t('probeBusy') : ' · ' + t('probeFree')}`),
+            ]);
+          })
+          : h('span', null, t('probesEmpty'));
+
         body = h(React.Fragment, null, [
-          ...GROUPS.map((group) => h('div', { key: group.id, className: 'dsh-jlink-cfg-group' }, [
-            h('h4', { key: 'title', className: 'dsh-jlink-cfg-group-title' }, t(group.titleKey)),
-            h('p', { key: 'desc', className: 'dsh-jlink-cfg-group-desc' }, t(group.descKey)),
+          h('div', { key: 'global', className: 'dsh-jlink-cfg-group' }, [
+            h('h4', { key: 'title', className: 'dsh-jlink-cfg-group-title' }, t('groupGlobal')),
+            h('p', { key: 'desc', className: 'dsh-jlink-cfg-group-desc' }, t('groupGlobalDesc')),
             h('div', { key: 'panel', className: 'dsh-jlink-cfg-panel' },
-              h('div', { className: 'dsh-jlink-cfg-grid' }, group.keys.map(renderField))),
-          ])),
+              h('div', { className: 'dsh-jlink-cfg-grid' }, GLOBAL_KEYS.map(renderGlobalField))),
+          ]),
+          h('div', { key: 'projects', className: 'dsh-jlink-cfg-group' }, [
+            h('h4', { key: 'title', className: 'dsh-jlink-cfg-group-title' }, t('groupProjects')),
+            h('p', { key: 'desc', className: 'dsh-jlink-cfg-group-desc' }, t('groupProjectsDesc')),
+            h('div', { key: 'panel', className: 'dsh-jlink-cfg-panel' }, [
+              h('div', { key: 'probes', className: 'dsh-jlink-cfg-probes' }, [
+                h('div', { key: 'head', className: 'dsh-jlink-cfg-probes-head' }, [
+                  h('span', { key: 'title', className: 'dsh-jlink-cfg-label' }, t('probesTitle')),
+                  h('button', {
+                    key: 'scan',
+                    type: 'button',
+                    className: 'dsh-jlink-cfg-btn',
+                    disabled: disabled || scanning,
+                    onClick: () => { void scanProbes(); },
+                  }, scanning ? t('probeScanning') : t('probeScan')),
+                ]),
+                h('div', { key: 'list', className: 'dsh-jlink-cfg-probe-list' }, probeNodes),
+                runtime.scanError ? h('p', { key: 'error', className: 'dsh-jlink-cfg-error', role: 'alert' }, t('probeScanError') + runtime.scanError) : null,
+              ]),
+              h('div', { key: 'profiles', className: 'dsh-jlink-cfg-profiles' }, [
+                h('span', { key: 'label', className: 'dsh-jlink-cfg-label' }, `${t('projects')} · ${t('profileCount', { count: profiles.length })}`),
+                h('p', { key: 'hint', className: 'dsh-jlink-cfg-hint' }, t('defaultHint')),
+                ...profileRows,
+              ]),
+              h('div', { key: 'toolbar', className: 'dsh-jlink-cfg-toolbar' }, [
+                h('button', { key: 'add', type: 'button', className: 'dsh-jlink-cfg-btn', disabled, onClick: addProfile }, t('addProfile')),
+                h('button', { key: 'dup', type: 'button', className: 'dsh-jlink-cfg-btn', disabled: disabled || !editing, onClick: duplicateProfile }, t('duplicateProfile')),
+                h('button', { key: 'del', type: 'button', className: 'dsh-jlink-cfg-btn', disabled: disabled || !editing || profiles.length <= 1, onClick: removeProfile }, t('removeProfile')),
+              ]),
+              editing ? h('div', { key: 'editor', className: 'dsh-jlink-cfg-subpanel' }, [
+                h('h5', { key: 'title', className: 'dsh-jlink-cfg-label', style: { paddingTop: '12px' } }, t('groupProjectEdit')),
+                h('div', { key: 'grid', className: 'dsh-jlink-cfg-grid' }, [
+                  renderProfileInput(editing, 'name'),
+                  renderProfileInput(editing, 'device'),
+                  renderProfileInput(editing, 'interface'),
+                  renderProfileInput(editing, 'speed'),
+                  renderProfileInput(editing, 'serial'),
+                  renderRttBlock(editing),
+                  renderProfileInput(editing, 'svdPath'),
+                ]),
+              ]) : null,
+            ]),
+          ]),
           h('div', { key: 'foot', className: 'dsh-jlink-cfg-foot' }, [
             h('p', { key: 'status', className: 'dsh-jlink-cfg-status', 'data-kind': notice ? notice.kind : undefined, role: 'status' }, message),
             h('div', { key: 'actions', className: 'dsh-jlink-cfg-actions' }, [
@@ -640,6 +1068,85 @@ window.__ModuleLoader__.load({
           style: { display: 'none' },
           onChange: onFilePicked,
         }),
+      ]);
+    }
+
+    function SessionProfilePicker(props) {
+      const t = typeof props.t === 'function' ? props.t : typeof props.tt === 'function' ? props.tt : (key) => ZH[key] ?? key;
+      const form = props.configForm || props.form;
+      const sessionId = props.sessionId || '';
+      const subscribe = React.useCallback((callback) => form.subscribe(callback), [form]);
+      const getSnapshot = React.useCallback(() => form.getSnapshot(), [form]);
+      const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      const [busy, setBusy] = React.useState(false);
+      const [localError, setLocalError] = React.useState('');
+      const value = snapshot && snapshot.value ? snapshot.value : {};
+      const profiles = profilesFromValue(value);
+      const sessionMap = sessionSelectionsFromValue(value);
+      const workspaceMap = workspaceSelectionsFromValue(value);
+      const runtime = runtimeFromValue(value);
+      const sessionStatus = runtime.sessions && runtime.sessions[sessionId] ? runtime.sessions[sessionId] : null;
+      const selected = String(sessionMap[sessionId] ?? '').trim();
+      const writable = snapshot && snapshot.writable !== false;
+      const disabled = !snapshot || snapshot.status !== 'ready' || !writable || busy;
+
+      const onChange = async (event) => {
+        const nextId = event.target.value;
+        setLocalError('');
+        setBusy(true);
+        try {
+          let latest = form.getSnapshot();
+          if (!latest || latest.status !== 'ready') throw new Error('settings unavailable');
+          const map = { ...sessionSelectionsFromValue(latest.value) };
+          if (nextId) map[sessionId] = nextId;
+          else delete map[sessionId];
+          let accepted = await form.mutate([{ op: 'set', path: ['jlinkSessionProfiles'], value: JSON.stringify(map) }], latest.revision);
+          if (!accepted) {
+            latest = form.getSnapshot();
+            if (latest && latest.status === 'ready') {
+              accepted = await form.mutate([{ op: 'set', path: ['jlinkSessionProfiles'], value: JSON.stringify(map) }], latest.revision);
+            }
+          }
+          if (!accepted) throw new Error(t('noticeRejected'));
+        } catch (error) {
+          setLocalError(error && error.message ? error.message : String(error));
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      let statusText = '';
+      let statusKind = '';
+      if (selected && sessionStatus) {
+        if (sessionStatus.status === 'connected') {
+          statusText = t('pickerStatusConnected') + (sessionStatus.probeSerial ? ' · ' + sessionStatus.probeSerial : '');
+          statusKind = 'ok';
+        } else if (sessionStatus.status === 'connecting') {
+          statusText = t('pickerStatusConnecting');
+        } else if (sessionStatus.status === 'error') {
+          statusText = t('pickerStatusError');
+          statusKind = 'error';
+        }
+      } else if (selected && !sessionStatus) {
+        statusText = t('pickerStatusConnecting');
+      }
+      const tooltip = sessionStatus && sessionStatus.error ? sessionStatus.error : statusText;
+
+      return h('label', { className: 'dsh-jlink-picker', title: tooltip || t('pickerTitle') }, [
+        h('span', { key: 'label', className: 'dsh-jlink-picker-label' }, 'J-Link'),
+        h('select', {
+          key: 'select',
+          className: 'dsh-jlink-picker-select',
+          value: selected,
+          disabled,
+          'aria-label': t('pickerTitle'),
+          onChange: (event) => { void onChange(event); },
+        }, [
+          h('option', { key: 'none', value: '' }, t('pickerPlaceholder')),
+          ...profiles.map((profile) => h('option', { key: profile.id, value: profile.id }, profile.name || profile.device || profile.id)),
+        ]),
+        statusText ? h('span', { key: 'status', className: 'dsh-jlink-picker-status', 'data-kind': statusKind || undefined }, statusText) : null,
+        localError ? h('span', { key: 'error', className: 'dsh-jlink-picker-status', 'data-kind': 'error' }, localError) : null,
       ]);
     }
 
@@ -673,6 +1180,13 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ configForm: form, tt: boundT, pickDirectory }),
           }, ConfigPanel)), 'jlink-mcp: row config slot');
+          sub.effect(() => sub.slots.inject('conversation.session.header.utilities', () => sub.slots.register({
+            name: 'conversation.session.header.utilities',
+            id: '@local/dsh-jlink-mcp/profile-picker',
+            order: -4,
+            locale: NS,
+            inject: () => ({ configForm: form, tt: boundT }),
+          }, SessionProfilePicker)), 'jlink-mcp: session profile picker');
         });
       },
     };
