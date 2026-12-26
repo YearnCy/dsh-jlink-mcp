@@ -1766,7 +1766,7 @@ window.__ModuleLoader__.load({
             id: '@local/dsh-jlink-mcp/rtt-log',
             order: 40,
             locale: NS,
-          }, (slotProps) => h(RttLogDock, { ...slotProps, connection, tt: boundT }))), 'jlink-mcp: rtt log dock');
+          }, (slotProps) => h(RttLogDock, { key: String(slotProps.sessionId ?? ''), ...slotProps, connection, tt: boundT }))), 'jlink-mcp: rtt log dock');
         });
       },
     };

@@ -25,7 +25,7 @@ These apply to this computer and are independent of a project:
   entry instead.
 - **Base local ports**: GDB Server (`2331`), public RTT Hub telnet (`19021`)
   and SWO telnet (`2332`). Each MCP instance also uses a private RTT telnet
-  port for its GDB Server upstream (`19221` by default). When several probes
+  port for its GDB Server upstream (`20021` by default). When several probes
   run at once, the Host assigns each instance a non-conflicting quartet
   starting from these base values.
 - **Wait limits**: `toolCallTimeoutMs` and `startupTimeoutMs`.

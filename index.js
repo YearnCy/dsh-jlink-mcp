@@ -108,6 +108,7 @@ export function createRttHub({ sessionId, publicPort, upstreamPort, log }) {
   let upstreamConnecting = false;
   let reconnectTimer = null;
   let server = null;
+  let serverRetryTimer = null;
   const warn = typeof log === 'function' ? log : () => {};
 
   const snapshotMeta = () => ({
@@ -236,27 +237,50 @@ export function createRttHub({ sessionId, publicPort, upstreamPort, log }) {
     });
   }
 
-  server = createServer((socket) => {
-    if (state.disposed) {
-      try { socket.destroy(); } catch {}
-      return;
+  const scheduleServerRetry = () => {
+    if (state.disposed || serverRetryTimer) return;
+    serverRetryTimer = setTimeout(() => {
+      serverRetryTimer = null;
+      startServer();
+    }, 800);
+    if (typeof serverRetryTimer.unref === 'function') serverRetryTimer.unref();
+  };
+
+  function startServer() {
+    if (state.disposed || server) return;
+    const next = createServer((socket) => {
+      if (state.disposed || server !== next) {
+        try { socket.destroy(); } catch {}
+        return;
+      }
+      socket.setNoDelay(true);
+      sockets.add(socket);
+      socket.on('data', forwardInput);
+      const drop = () => { sockets.delete(socket); };
+      socket.on('close', drop);
+      socket.on('error', drop);
+    });
+    server = next;
+    next.on('listening', () => {
+      if (server === next) state.serverError = '';
+    });
+    next.on('error', (error) => {
+      if (server === next) server = null;
+      state.serverError = error && error.message ? error.message : String(error);
+      warn(`RTT hub for ${sessionId} failed on port ${publicPort}`, error);
+      try { next.close(); } catch {}
+      scheduleServerRetry();
+    });
+    try {
+      next.listen(publicPort, '127.0.0.1');
+    } catch (error) {
+      if (server === next) server = null;
+      state.serverError = error && error.message ? error.message : String(error);
+      try { next.close(); } catch {}
+      scheduleServerRetry();
     }
-    socket.setNoDelay(true);
-    sockets.add(socket);
-    socket.on('data', forwardInput);
-    const drop = () => { sockets.delete(socket); };
-    socket.on('close', drop);
-    socket.on('error', drop);
-  });
-  server.on('error', (error) => {
-    state.serverError = error && error.message ? error.message : String(error);
-    warn(`RTT hub for ${sessionId} failed on port ${publicPort}`, error);
-  });
-  try {
-    server.listen(publicPort, '127.0.0.1');
-  } catch (error) {
-    state.serverError = error && error.message ? error.message : String(error);
   }
+  startServer();
   connectUpstream();
 
   const read = (payload = {}) => {
@@ -321,6 +345,10 @@ export function createRttHub({ sessionId, publicPort, upstreamPort, log }) {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+    }
+    if (serverRetryTimer) {
+      clearTimeout(serverRetryTimer);
+      serverRetryTimer = null;
     }
     if (upstream) {
       const socket = upstream;
